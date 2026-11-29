@@ -1,6 +1,6 @@
 # COCOK: Distributed Recommendation Engine
 
-![COCOK: 4-Node Distributed Recommendation Engine](docs/assets/cocok-overview.jpg)
+![COCOK: 4-Laptop Distributed Recommendation Engine (Similar Items, Instant Results)](docs/assets/cocok-overview.jpg)
 
 **Mata Kuliah:** Sistem Terdistribusi 2026 · Program Studi Teknik Informatika (PSTIF) · Universitas Trunojoyo Madura
 
