@@ -910,7 +910,7 @@
   /* ==================== PENGATURAN MODE & INISIALISASI ==================== */
 
   /** Mengatur mode API ('mock' atau 'live') serta menampilkan/menyembunyikan kontrol simulasi. */
-  function setApiMode(mode) {
+  function setApiMode(mode, skipRefresh) {
     global.COCOK_API.setMode(mode);
     $('btn-mode-mock').classList.toggle('is-active', mode === 'mock');
     $('btn-mode-live').classList.toggle('is-active', mode === 'live');
@@ -921,7 +921,7 @@
       ? 'Mode Simulator aktif — tidak butuh server Go.'
       : 'Mode Live API aktif — mengarah ke ' + (global.COCOK_API.getBaseUrl() || window.location.origin);
     clearError();
-    refreshCluster();
+    if (!skipRefresh) refreshCluster();
   }
 
   /** Mendaftarkan seluruh event listener interaksi pengguna pada DOM. */
@@ -958,6 +958,7 @@
       global.COCOK_API.setBaseUrl($('input-base-url').value);
       setApiMode('live');
       $('gateway-popover').hidden = true;
+      $('btn-toggle-settings').setAttribute('aria-expanded', 'false');
     });
     $('btn-test-health').addEventListener('click', async function () {
       try {
@@ -1104,11 +1105,12 @@
   document.addEventListener('DOMContentLoaded', async function () {
     bindEvents();
     var isLive = await global.COCOK_API.probeLiveGateway();
-    setApiMode(isLive ? 'live' : 'mock');
     if (!isLive) {
+      setApiMode('mock');
       loadRecommendations();
     } else {
-      // Pada mode Live, muat cluster terlebih dahulu (rekomendasi menunggu model di-commit atau siap)
+      // Pada mode Live, muat cluster terlebih dahulu lewat switchPanel('cluster') tanpa refresh ganda
+      setApiMode('live', true);
       switchPanel('cluster');
     }
     ui.clusterTimer = setInterval(function () {

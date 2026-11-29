@@ -12,7 +12,7 @@ Target repositori: `https://github.com/RafliKhiyanuranB/COCOK.git`
 Sesuai [PRD.md §1.6](./PRD.md#L67-L77), antarmuka antar-bidang disepakati terlebih dahulu sebelum implementasi paralel:
 
 1. **Tahap 0 — Kontrak & Fondasi Repo**
-   - Inisialisasi modul Go (`cocok`) dan struktur paket (`cmd/`, `proto/`, `internal/`, `web/`).
+   - Inisialisasi modul Go (`cocok`) dan struktur paket (`cmd/`, `proto/`, `gen/`, `internal/`, `fe/`).
    - Kunci kontrak **IDL Protobuf** (layanan RPC internal: Gateway ↔ Master ↔ Worker/Chord) dan **Kontrak REST JSON** (`/api/v1/*` + error `application/problem+json`).
    - Setup CI dasar (build lintas OS, `go test -race`, linter, generator protobuf tanpa diff).
 2. **Tahap 1 — Implementasi Paralel per Code Owner (Fase 1: Fondasi)**

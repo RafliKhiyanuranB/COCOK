@@ -22,27 +22,31 @@ COCOK/
 ├── gen/
 │   └── cocok/v1/               # Kode stub gRPC hasil `buf generate` (di-commit, nol diff saat ulang)
 ├── internal/
+│   ├── wire/                   # Encoding little-endian eksplisit & CRC32C end-to-end
+│   ├── sync/                   # Jam Lamport, Vector Clock, & estimator Cristian/NTP
+│   ├── naming/                 # Penamaan terstruktur, hash 32-bit Chord, & matcher atribut
 │   ├── rpc/                    # Interceptor chain (Lamport/Vector clock, seq, dedup, CRC32C, retry)
 │   ├── mpi/                    # Pustaka message passing Go (Isend/Irecv/Wait & 6 kolektif)
-│   ├── mr/                     # Tahap A MapReduce (map, Alltoall shuffle, reduce, uji word-count)
-│   ├── train/                  # Job item-based CF (Ring All-Pairs Tahap B + pembanding sekuensial)
-│   ├── chord/                  # Chord DHT 32-bit, finger table, stabilisasi, replikasi R=2, 2PC
+│   ├── job/                    # Dataset sintetis/MovieLens, Tahap A MapReduce, Tahap B Ring All-Pairs, & 2PC
+│   ├── chord/                  # Chord DHT 32-bit, finger table, stabilisasi, replikasi R=2, L2 client
 │   ├── cache/                  # L1 Edge Cache & L2 Block Cache (LRU Stack Property, lease, callback)
-│   ├── master/                 # Scheduler FIFO, seleksi atribut, mutex, heartbeat, Bully election
-│   └── gateway/                # HTTP REST /api/v1/*, problem+json, ETag/304, penyaji fe.Assets
-├── fe/                         # Frontend statis murni + embed.go (sudah tersedia)
+│   ├── master/                 # Scheduler FIFO, seleksi atribut, mutex, & pemantau heartbeat
+│   ├── worker/                 # Runtime node worker, registrasi, task runner, & Bully election
+│   ├── web/                    # Wrapper kompatibilitas penyaji fe.Handler()
+│   └── gateway/                # HTTP REST /api/v1/*, problem+json, ETag/304, penyaji fe.Handler()
+├── fe/                         # Frontend statis murni + embed.go (disajikan Gateway di GET /)
 ├── contracts/                  # Spesifikasi API REST (API-CONTRACT.md)
-└── docs/                       # Dokumentasi desain, PRD, workflow, dan ADR
+└── docs/                       # Dokumentasi desain, PRD, workflow, deployment, verifikasi, & ADR
 ```
 
 ### Pembagian Code Owner & Reviewer ([PRD.md §1.6](./PRD.md#L71-L76))
 
 | Anggota | Paket / Domain Tanggung Jawab | Fokus Implementasi | Peninjau (PR) |
 | :--- | :--- | :--- | :--- |
-| **Rafli** | `proto/`, `internal/rpc/`, `cmd/cocok/` | Protobuf, interceptor RPC, clock offset & RTT, wire encoding, CLI, CI, `bench` | Zakaria |
-| **Fajar** | `internal/mpi/`, `internal/mr/`, `internal/train/` | Transport `Isend/Irecv`, kolektif, MapReduce + `Alltoall`, Ring All-Pairs CF | Rafli |
-| **Zakaria** | `internal/chord/`, `internal/cache/` | Chord DHT 32-bit, replikasi `R=2`, L2 Block Cache (lease/callback), sisi store 2PC | Irma |
-| **Irma** | `internal/master/`, `internal/gateway/`, `fe/` | Scheduler, mutex, Bully election, REST `/api/v1`, L1 Edge Cache, UI web | Fajar |
+| **Rafli** | `proto/`, `internal/wire/`, `internal/sync/`, `internal/naming/`, `internal/rpc/`, `cmd/cocok/` | Protobuf, interceptor RPC, clock offset & RTT, wire encoding, CLI, CI, `bench` | Zakaria |
+| **Fajar** | `internal/mpi/`, `internal/job/`, `internal/worker/` | Transport `Isend/Irecv`, kolektif, MapReduce + `Alltoall`, Ring All-Pairs CF, runtime worker | Rafli |
+| **Zakaria** | `internal/chord/`, `internal/cache/`, `fe/` | Chord DHT 32-bit, replikasi `R=2`, L2 Block Cache (lease/callback), sisi store 2PC, Web UI terintegrasi | Irma |
+| **Irma** | `internal/master/`, `internal/gateway/`, `internal/web/` | Scheduler, mutex, Bully election, REST `/api/v1`, L1 Edge Cache, penyajian rekomendasi | Fajar |
 
 ---
 
@@ -50,9 +54,9 @@ COCOK/
 
 ```mermaid
 flowchart TD
-    G["Lapisan Akses: internal/gateway<br/>(REST /api/v1, L1 Edge Cache, fe.Assets, problem+json)"] -->|gRPC / Unary RPC| M["Lapisan Kontrol: internal/master<br/>(FIFO Queue, Mutex, Attribute Scheduler, Heartbeat)"]
-    M -->|gRPC StartTask| W["Lapisan Komputasi: internal/train + mpi<br/>(Communicator terisolasi, MapReduce, Ring All-Pairs)"]
-    W -->|ChordClient + L2 Lease| C["Lapisan Data P2P: internal/chord<br/>(Overlay 32-bit, Primary-Backup R=2, 2PC Store)"]
+    G["Lapisan Akses: internal/gateway<br/>(REST /api/v1, L1 Edge Cache, fe.Handler, problem+json)"] -->|gRPC / Unary RPC| M["Lapisan Kontrol: internal/master<br/>(FIFO Queue, Mutex, Attribute Scheduler, Heartbeat)"]
+    M -->|gRPC StartTask| W["Lapisan Komputasi: internal/worker + job + mpi<br/>(Communicator terisolasi, MapReduce, Ring All-Pairs)"]
+    W -->|ChordClient + L2 Lease| C["Lapisan Data P2P: internal/chord + cache<br/>(Overlay 32-bit, Primary-Backup R=2, 2PC Store)"]
     G -->|Jalur Baca Online: GetRecommendations| C
 
     style G fill:#12161c,stroke:#10b981,color:#f4f4f5
