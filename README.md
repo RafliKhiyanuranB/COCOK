@@ -1,4 +1,6 @@
-# COCOK — Distributed Recommendation Engine
+# COCOK: Distributed Recommendation Engine
+
+![COCOK: 4-Node Distributed Recommendation Engine](docs/assets/cocok-overview.jpg)
 
 **Mata Kuliah:** Sistem Terdistribusi 2026 · Program Studi Teknik Informatika (PSTIF) · Universitas Trunojoyo Madura
 
@@ -76,10 +78,10 @@ Berikut urutan praktik langsung di Web UI (`http://localhost:8080` pada mode `lo
 
 | No | Anggota | NIM | Pilar & Cakupan Tanggung Jawab | Peninjau PR |
 | :---: | :--- | :---: | :--- | :--- |
-| 1 | **Rafli Khiyanuran Bazhari** | `240411100001` | **RPC, Jaringan, & Sinkronisasi Jam** — IDL Protobuf, interceptor RPC (Lamport/Vector clock, seq, duplicate filtering, CRC32C), RTT & clock offset Heartbeat, CLI, CI, build lintas OS, benchmark | Zakaria |
-| 2 | **Muhammad Fajar Nugroho** | `240411100103` | **MPI, MapReduce, & Job `train`** — Pustaka MPI Go (`Isend`/`Irecv`/`Wait`, `Bcast`, `Scatter`, `Alltoall`, `Gather`, `Reduce`), Tahap A MapReduce, Tahap B Ring All-Pairs, runtime worker | Rafli |
-| 3 | **Zakaria Mujur Prasetyo** | `240411100144` | **Chord DHT, Replikasi, Cache, & Web UI (`fe/`)** — Overlay Chord 32-bit (`succ(k)`, Finger Table, stabilisasi), replikasi primary-backup (`R=2`), L2 Block Cache (LRU Stack Property, lease 10 dtk, callback invalidasi, check-on-use), klien DHT, penyimpanan 2PC, integrasi Web UI | Irma |
-| 4 | **Irma Annisatul Jannah** | `240411100014` | **Master, Gateway, & Koordinasi** — Antrean FIFO, mutual exclusion, seleksi atribut & retry, Bully election, REST `/api/v1` (`problem+json`, `304`), L1 Edge Cache, penyajian rekomendasi | Fajar |
+| 1 | **Rafli Khiyanuran Bazhari** | `240411100001` | **RPC, Jaringan, & Sinkronisasi Jam:** IDL Protobuf, interceptor RPC (Lamport/Vector clock, seq, duplicate filtering, CRC32C), RTT & clock offset Heartbeat, CLI, CI, build lintas OS, benchmark | Zakaria |
+| 2 | **Muhammad Fajar Nugroho** | `240411100103` | **MPI, MapReduce, & Job `train`:** Pustaka MPI Go (`Isend`/`Irecv`/`Wait`, `Bcast`, `Scatter`, `Alltoall`, `Gather`, `Reduce`), Tahap A MapReduce, Tahap B Ring All-Pairs, runtime worker | Rafli |
+| 3 | **Zakaria Mujur Prasetyo** | `240411100144` | **Chord DHT, Replikasi, Cache, & Web UI (`fe/`):** Overlay Chord 32-bit (`succ(k)`, Finger Table, stabilisasi), replikasi primary-backup (`R=2`), L2 Block Cache (LRU Stack Property, lease 10 dtk, callback invalidasi, check-on-use), klien DHT, penyimpanan 2PC, integrasi Web UI | Irma |
+| 4 | **Irma Annisatul Jannah** | `240411100014` | **Master, Gateway, & Koordinasi:** Antrean FIFO, mutual exclusion, seleksi atribut & retry, Bully election, REST `/api/v1` (`problem+json`, `304`), L1 Edge Cache, penyajian rekomendasi | Fajar |
 
 ---
 
