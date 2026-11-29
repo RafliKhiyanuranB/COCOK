@@ -1,0 +1,15 @@
+# Biner & hasil build
+/cocok
+/cocok.exe
+/bin/
+/dist/
+*.exe
+
+# Berkas sementara & log lokal
+*.log
+.DS_Store
+Thumbs.db
+
+# Konfigurasi IDE lokal
+.vscode/
+.idea/
