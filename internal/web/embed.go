@@ -1,17 +1,14 @@
-// Package web embeds the standalone static Web UI into the COCOK binary (FR-09).
+// Package web meneruskan penyajian antarmuka web statis tersemat ke package fe (FR-09)
+// sehingga seluruh aset frontend dikelola di satu tempat pada folder fe/.
 package web
 
 import (
-	"embed"
-	"io/fs"
 	"net/http"
+
+	"github.com/cocok/cocok/fe"
 )
 
-//go:embed index.html
-var assets embed.FS
-
-// Handler returns an http.Handler serving the embedded static Web UI.
+// Handler mengembalikan http.Handler yang menyajikan antarmuka web dari package fe.
 func Handler() http.Handler {
-	sub, _ := fs.Sub(assets, ".")
-	return http.FileServer(http.FS(sub))
+	return fe.Handler()
 }

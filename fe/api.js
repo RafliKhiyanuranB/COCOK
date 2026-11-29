@@ -1,13 +1,13 @@
 /**
  * Klien REST API v1 untuk antarmuka web COCOK.
  * Mendukung perpindahan transparan antara Mode Simulator (COCOK_MOCK) dan Live Gateway Go,
- * penanganan Conditional GET (ETag / If-None-Match dan Last-Modified / If-Modified-Since -> 304),
+ * deteksi otomatis /healthz, penanganan Conditional GET (ETag & Last-Modified -> 304),
  * serta parsing error standar RFC 9457 (application/problem+json).
  */
 (function (global) {
   'use strict';
 
-  /** Konfigurasi koneksi aktif (default memakai mode simulator lokal). */
+  /** Konfigurasi koneksi aktif. */
   var config = {
     mode: 'mock',
     baseUrl: ''
@@ -45,24 +45,38 @@
   }
 
   /**
-   * Wrapper fetch HTTP dengan pengukuran latensi klien, penanganan status 304,
-   * serta parsing body JSON maupun RFC 9457 application/problem+json.
+   * Wrapper fetch HTTP dengan dukungan timeout opsional, pengukuran latensi klien,
+   * penanganan status 304, serta parsing JSON & RFC 9457 application/problem+json.
    * @param {string} path - Path REST target.
    * @param {RequestInit} [options] - Opsi fetch standar.
+   * @param {number} [timeoutMs] - Batas waktu tunggu dalam milidetik.
    * @returns {Promise<Object>} Hasil respons berisi status, etag, lastModified, data, dan elapsedMs.
    */
-  async function requestJson(path, options) {
+  async function requestJson(path, options, timeoutMs) {
     var start = performance.now();
-    var res = await fetch(resolveUrl(path), options);
+    var fetchOpts = Object.assign({}, options || {});
+    var timer = null;
+
+    if (timeoutMs && typeof AbortController !== 'undefined') {
+      var ctrl = new AbortController();
+      fetchOpts.signal = ctrl.signal;
+      timer = setTimeout(function () { ctrl.abort(); }, timeoutMs);
+    }
+
+    var res;
+    try {
+      res = await fetch(resolveUrl(path), fetchOpts);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     var elapsed = performance.now() - start;
 
-    // Respons 304 tidak membawa body baru; pertahankan state UI yang sudah ada
     if (res.status === 304) {
       return {
         notModified: true,
         status: 304,
-        etag: res.headers.get('ETag') || (options && options.headers && options.headers['If-None-Match']) || '',
-        lastModified: res.headers.get('Last-Modified') || (options && options.headers && options.headers['If-Modified-Since']) || '',
+        etag: res.headers.get('ETag') || (fetchOpts.headers && fetchOpts.headers['If-None-Match']) || '',
+        lastModified: res.headers.get('Last-Modified') || (fetchOpts.headers && fetchOpts.headers['If-Modified-Since']) || '',
         elapsedMs: elapsed
       };
     }
@@ -120,12 +134,28 @@
       return config.baseUrl;
     },
 
+    /**
+     * Memeriksa apakah endpoint /healthz Go Gateway hidup pada origin aktif (untuk auto-deteksi).
+     * @returns {Promise<boolean>} True jika server Go Gateway merespons HTTP 200 dengan status ok.
+     */
+    probeLiveGateway: async function () {
+      if (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:') {
+        return false;
+      }
+      try {
+        var res = await requestJson('/healthz', { method: 'GET' }, 1200);
+        return Boolean(res && res.data && res.data.status === 'ok');
+      } catch (_) {
+        return false;
+      }
+    },
+
     /** Memeriksa liveness Gateway melalui GET /healthz. */
     checkHealth: async function () {
       if (config.mode === 'mock') {
         return global.COCOK_MOCK.getHealth();
       }
-      var res = await requestJson('/healthz', { method: 'GET' });
+      var res = await requestJson('/healthz', { method: 'GET' }, 3000);
       return res.data;
     },
 
@@ -142,12 +172,7 @@
       }
     },
 
-    /**
-     * Meminta daftar rekomendasi top-N untuk pengguna tertentu.
-     * @param {string} userId - ID pengguna target.
-     * @param {number|string} limit - Batas item rekomendasi (1..50).
-     * @returns {Promise<Object>} Objek berisi data rekomendasi dan clientMs.
-     */
+    /** Meminta daftar rekomendasi top-N untuk pengguna tertentu. */
     getRecommendations: async function (userId, limit) {
       var safeUser = encodeURIComponent(userId);
       var path = '/api/v1/users/' + safeUser + '/recommendations?limit=' + encodeURIComponent(limit);
@@ -164,12 +189,7 @@
       }
     },
 
-    /**
-     * Mengirimkan job pelatihan baru ke Master melalui POST /api/v1/jobs.
-     * @param {Object} payload - Parameter training sesuai kontrak REST.
-     * @param {Object} [simOpts] - Opsi simulasi kegagalan (hanya dipakai saat mode mock).
-     * @returns {Promise<Object>} Respons 202 Accepted berisi job_id.
-     */
+    /** Mengirimkan job pelatihan baru ke Master melalui POST /api/v1/jobs. */
     submitJob: async function (payload, simOpts) {
       if (config.mode === 'mock') {
         return global.COCOK_MOCK.submitJob(payload, simOpts);
@@ -186,12 +206,7 @@
       }
     },
 
-    /**
-     * Mengambil status dan progres job melalui GET /api/v1/jobs/{job_id}
-     * dengan mengirim If-None-Match dan If-Modified-Since bila tersedia.
-     * @param {string} jobId - ID job yang dipantau.
-     * @returns {Promise<Object>} Hasil polling (status 200 atau 304 Not Modified).
-     */
+    /** Mengambil status dan progres job melalui GET /api/v1/jobs/{job_id} dengan If-None-Match & If-Modified-Since. */
     getJob: async function (jobId) {
       var path = '/api/v1/jobs/' + encodeURIComponent(jobId);
       var prev = jobCacheHeaders[jobId] || {};
@@ -216,11 +231,7 @@
       }
     },
 
-    /**
-     * Membatalkan job aktif atau menghapus rekaman job terminal melalui DELETE /api/v1/jobs/{job_id}.
-     * @param {string} jobId - ID job target.
-     * @returns {Promise<Object>} Hasil aksi penghapusan/pembatalan.
-     */
+    /** Membatalkan job aktif atau menghapus rekaman job terminal melalui DELETE /api/v1/jobs/{job_id}. */
     deleteJob: async function (jobId) {
       var path = '/api/v1/jobs/' + encodeURIComponent(jobId);
       delete jobCacheHeaders[jobId];

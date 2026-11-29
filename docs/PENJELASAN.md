@@ -1,14 +1,15 @@
-# Panduan Santai & Alur Kerja Proyek: COCOK
-*Distributed Recommendation Engine — Sistem Terdistribusi 2026*
+b# Panduan Santai & Alur Kerja Proyek: COCOK
+_Distributed Recommendation Engine — Sistem Terdistribusi 2026_
 
 ---
 
 ## 1. Apa Itu Proyek COCOK?
 
 Pernahkah kamu belanja di toko online atau nonton film di platform streaming, lalu muncul tulisan:
-> *"Pengguna yang menyukai barang ini juga membeli barang itu"* atau *"Rekomendasi untuk kamu"*?
 
-Fitur pintar tersebut dinamakan **Sistem Rekomendasi (*Recommendation Engine*)**. 
+> _"Pengguna yang menyukai barang ini juga membeli barang itu"_ atau _"Rekomendasi untuk kamu"_?
+
+Fitur pintar tersebut dinamakan **Sistem Rekomendasi (_Recommendation Engine_)**.
 
 Proyek **COCOK** adalah sistem rekomendasi yang dibuat agar bisa berjalan di **banyak komputer (laptop) sekaligus secara bersamaan** (Sistem Terdistribusi). Proyek ini dijalankan oleh tim beranggotakan 4 mahasiswa menggunakan 4 laptop yang terhubung ke satu jaringan Wi-Fi/LAN yang sama tanpa memerlukan koneksi internet luar.
 
@@ -24,7 +25,7 @@ Bayangkan jika sebuah toko memiliki puluhan ribu barang dan ratusan ribu pembeli
   ❌ Laptop panas, memori penuh, proses berjam-jam, web jadi lemot!
 ```
 
-1. **Komputasi Berat (*Overload*):** Menghitung kemiripan antar ribuan barang membutuhkan perbandingan silang yang sangat besar. Jika dikerjakan satu laptop saja, laptop tersebut akan kehabisan memori atau berjalan sangat lambat.
+1. **Komputasi Berat (_Overload_):** Menghitung kemiripan antar ribuan barang membutuhkan perbandingan silang yang sangat besar. Jika dikerjakan satu laptop saja, laptop tersebut akan kehabisan memori atau berjalan sangat lambat.
 2. **Kebutuhan Respon Cepat:** Pengguna web tidak mau menunggu lama. Begitu halaman web dibuka, rekomendasi harus muncul dalam hitungan milidetik ($< 100\text{ ms}$).
 3. **Titik Lemah Database Tunggal:** Jika semua data hanya disimpan di satu server/database pusat, begitu server tersebut mati atau kabelnya putus, seluruh layanan akan lumpuh.
 
@@ -35,8 +36,9 @@ Bayangkan jika sebuah toko memiliki puluhan ribu barang dan ratusan ribu pembeli
 ## 3. Gambaran Besar: Dua Jalur Kerja Sistem
 
 Sistem COCOK membagi tugasnya menjadi dua jalur yang berbeda sifat:
+
 - **Jalur Pabrik / Dapur (Offline - Kerja Berat):** Bertugas mengolah data riwayat belanja, menghitung rumus kemiripan barang secara paralel.
-- **Jalur Pelayan / Kasir (Online - Kerja Cepat):** Bertugas melayani pengguna yang membuka web secara instan menggunakan memori cepat (*cache*).
+- **Jalur Pelayan / Kasir (Online - Kerja Cepat):** Bertugas melayani pengguna yang membuka web secara instan menggunakan memori cepat (_cache_).
 
 ```mermaid
 flowchart TD
@@ -72,19 +74,19 @@ flowchart TD
 
 Agar 4 laptop bisa bekerja kompak tanpa saling bentrok, dibuat pembagian peran sederhana:
 
-| Komponen | Analogi Sehari-hari | Tugas Utamanya |
-| :--- | :--- | :--- |
-| **Gateway** | **Resepsionis / Kasir** | Pintu gerbang utama. Menerima permintaan dari browser pengguna, memeriksa catatan cepat (*cache*), dan memberikan respon. |
-| **Master** | **Mandor / Koordinator Proyek** | Mengatur antrean tugas hitung (*training*), memantau apakah semua laptop masih hidup, dan membagi tugas. |
-| **Worker (1 s.d. 4)** | **Tukang / Tim Pekerja Keras** | Laptop-laptop yang menghitung rumus matematika secara keroyokan dan menyimpan potongan data. |
-| **Chord DHT** | **Lemari Arsip Melingkar Bersama** | Sistem penyimpanan data terdistribusi berbentuk cincin. Setiap laptop memegang beberapa laci arsip. Tidak ada database pusat. |
-| **Cache (L1 & L2)** | **Meja Catatan Kilat** | Tempat menaruh data yang sering dicari agar tidak perlu bolak-balik membongkar lemari arsip. |
+| Komponen              | Analogi Sehari-hari                | Tugas Utamanya                                                                                                                |
+| :-------------------- | :--------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- |
+| **Gateway**           | **Resepsionis / Kasir**            | Pintu gerbang utama. Menerima permintaan dari browser pengguna, memeriksa catatan cepat (_cache_), dan memberikan respon.     |
+| **Master**            | **Mandor / Koordinator Proyek**    | Mengatur antrean tugas hitung (_training_), memantau apakah semua laptop masih hidup, dan membagi tugas.                      |
+| **Worker (1 s.d. 4)** | **Tukang / Tim Pekerja Keras**     | Laptop-laptop yang menghitung rumus matematika secara keroyokan dan menyimpan potongan data.                                  |
+| **Chord DHT**         | **Lemari Arsip Melingkar Bersama** | Sistem penyimpanan data terdistribusi berbentuk cincin. Setiap laptop memegang beberapa laci arsip. Tidak ada database pusat. |
+| **Cache (L1 & L2)**   | **Meja Catatan Kilat**             | Tempat menaruh data yang sering dicari agar tidak perlu bolak-balik membongkar lemari arsip.                                  |
 
 ---
 
 ## 5. Alur Kerja Detil
 
-### Alur 1: Proses Menghitung Rekomendasi (*Training Data*)
+### Alur 1: Proses Menghitung Rekomendasi (_Training Data_)
 
 Bagaimana 4 laptop menghitung kemiripan ribuan barang tanpa saling tunggu hingga macet?
 
@@ -99,7 +101,7 @@ sequenceDiagram
     Admin->>Master: POST /jobs (Mulai hitung model rekomendasi baru)
     Master->>Master: Kunci antrean (Hanya 1 tugas hitung dalam satu waktu)
     Master->>Workers: Bcast & Scatter (Bagi-bagi potongan data ke 4 laptop)
-    
+
     rect rgb(240, 248, 255)
         Note over Workers: Tahap A (MapReduce): Kelompokkan data per barang
         Workers->>Workers: Alltoall (Tukar-menukar hasil kelompok antar laptop)
@@ -118,7 +120,7 @@ sequenceDiagram
 ```
 
 > **Keunikan Teknik Ini:**  
-> Pola oper-operan cincin (*Ring pattern*) menggunakan teknik non-blocking (`Isend`/`Irecv`). Laptop bisa menghitung sambil mengirim data di saat bersamaan tanpa risiko macet total (*deadlock*).
+> Pola oper-operan cincin (_Ring pattern_) menggunakan teknik non-blocking (`Isend`/`Irecv`). Laptop bisa menghitung sambil mengirim data di saat bersamaan tanpa risiko macet total (_deadlock_).
 
 ---
 
@@ -160,18 +162,18 @@ flowchart LR
       (Worker 2)       (Worker 3)       (Worker 4)
 ```
 
-1. **Tahan Banting (*Fault Tolerant*):**
+1. **Tahan Banting (_Fault Tolerant_):**
    - **Data Dicadangkan Ganda ($R=2$):** Setiap data disimpan di 2 laptop berbeda. Jika 1 laptop tiba-tiba mati atau kabel LAN tersenggol, data tersebut tetap bisa dibaca dari laptop cadangan.
-   - **Pencegah Pesan Ganda (*At-Most-Once*):** Jika jaringan tersendat dan tombol "Mulai Hitung" tertekan dua kali, sistem tahu dan tidak akan menjalankan tugas dua kali.
+   - **Pencegah Pesan Ganda (_At-Most-Once_):** Jika jaringan tersendat dan tombol "Mulai Hitung" tertekan dua kali, sistem tahu dan tidak akan menjalankan tugas dua kali.
 
-2. **Detak Jantung & Jam Selaras (*Heartbeat & Sync*):**
+2. **Detak Jantung & Jam Selaras (_Heartbeat & Sync_):**
    - Setiap 2 detik, laptop worker mengirim sinyal "detak jantung" ke Master untuk memastikan laptop tersebut masih menyala.
    - Sinyal ini sekaligus mengukur perbedaan jam antar laptop, memastikan urutan kejadian tercatat runtut.
 
-3. **Bisa Memilih Pemimpin Baru (*Bully Election*):**
+3. **Bisa Memilih Pemimpin Baru (_Bully Election_):**
    - Jika laptop Master tiba-tiba mati, sisa worker akan bermusyawarah secara otomatis memilih salah satu worker dengan ID tertinggi untuk menjadi "Plt. Master" baru.
 
-4. **Serba Praktis (*Single Binary*):**
+4. **Serba Praktis (_Single Binary_):**
    - Seluruh program dibuat dengan bahasa Go. Menjalankannya sangat mudah: cukup satu file program yang bisa dijalankan di Windows, Mac, maupun Linux tanpa perlu instalasi aplikasi pihak ketiga yang rumit.
 
 ---
@@ -206,6 +208,7 @@ mindmap
 ## 8. Kesimpulan
 
 Proyek **COCOK** membuktikan bahwa sebuah sistem rekomendasi modern yang berat dapat dibuat mandiri, cepat, dan tangguh di atas perangkat sederhana (4 laptop mahasiswa) dengan menerapkan konsep inti **Sistem Terdistribusi**:
+
 - **Beban komputasi berat** dipecahkan dengan gotong-royong paralel (MPI & MapReduce).
 - **Ketergantungan server pusat** dihilangkan dengan cincin data terdistribusi (Chord DHT & Replikasi).
-- **Kecepatan akses tinggi** dijamin dengan penyajian bertingkat lewat memori kilat (*Cache*).
+- **Kecepatan akses tinggi** dijamin dengan penyajian bertingkat lewat memori kilat (_Cache_).

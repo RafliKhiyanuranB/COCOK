@@ -1,20 +1,18 @@
 # Kontrak REST API v1 — COCOK
 
-Dokumen ini mendefinisikan skema JSON sementara untuk menjembatani integrasi antara Frontend (`fe/`) dan Backend Gateway Go (`internal/gateway/`), berdasarkan [PRD.md §4](../docs/PRD.md#L144-L155).
-
-> **Catatan:** Repositori `https://github.com/RafliKhiyanuranB/COCOK.git` saat ini belum memiliki kode Go. Silakan tim backend (Irma, Rafli, Zakaria, Fajar) meninjau atau menyesuaikan nama field di bawah ini jika ada penyesuaian saat implementasi `proto` dan `gateway`.
+Dokumen ini mendefinisikan kontrak payload JSON aktual antara Frontend (`fe/`) dan Backend Gateway Go ([`internal/gateway/gateway.go`](../internal/gateway/gateway.go)), berdasarkan [PRD.md §4](../docs/PRD.md#L144-L155).
 
 ## Konvensi Umum
 - Base path: `/api/v1`
-- Format payload: `application/json; charset=utf-8`
+- Format payload: `application/json`
 - Format error: `application/problem+json` (RFC 9457):
   ```json
   {
-    "type": "https://cocok.local/problems/invalid-parameter",
-    "title": "Parameter Tidak Valid",
+    "type": "https://cocok.local/problems/invalid-limit",
+    "title": "Invalid Limit",
     "status": 400,
-    "detail": "Nilai limit harus antara 1 dan 50.",
-    "instance": "/api/v1/users/u-101/recommendations"
+    "detail": "limit must be an integer between 1 and 50",
+    "instance": "/api/v1/users/user-00001/recommendations"
   }
   ```
 
@@ -24,62 +22,45 @@ Dokumen ini mendefinisikan skema JSON sementara untuk menjembatani integrasi ant
 **200 OK**
 ```json
 {
-  "status": "ok",
-  "role": "gateway",
-  "master_addr": "192.168.1.10:9000",
-  "uptime_seconds": 142
+  "status": "ok"
 }
 ```
 
 ---
 
 ## 2. `GET /api/v1/cluster`
-Snapshot worker, ukuran ring Chord, status master/acting master, dan ringkasan model aktif (`model:current`).
+Snapshot worker, ukuran ring Chord, status master/acting master, max clock offset, dan ringkasan model aktif (`model:current`).
 
 **200 OK**
 ```json
 {
-  "master": {
-    "node_id": "node-1",
-    "address": "192.168.1.10:9000",
-    "role": "master",
-    "term_epoch": 1,
-    "active_job_id": "job-20261130-001",
-    "election_in_progress": false
-  },
-  "chord_ring": {
-    "bits": 32,
-    "ring_size": 4,
-    "replication_factor": 2
-  },
-  "active_model": {
-    "version": "v3",
-    "committed_at": "2026-11-30T04:15:10Z",
-    "seed": 42,
-    "k_neighbors": 20,
-    "num_users": 20000,
-    "num_items": 4000,
+  "master_id": "master-local",
+  "master_addr": "127.0.0.1:50000",
+  "master_role": "NODE_ROLE_MASTER",
+  "ring_size": 4,
+  "max_clock_offset_ms": 0.45,
+  "current_model": {
+    "version": "v1",
+    "num_items": 150,
+    "num_users": 300,
+    "total_ratings": 3600,
+    "top_k": 15,
     "num_workers": 4,
-    "chord_key": "model:current"
+    "pairs_compared": 11175
   },
   "workers": [
     {
-      "id": "node-1",
-      "chord_id": "0x1a4f90c2",
-      "address": "192.168.1.10:9001",
-      "status": "alive",
-      "is_master": true,
-      "is_acting_master": false,
-      "rtt_ms": 0.4,
-      "clock_offset_ms": 0.0,
-      "last_heartbeat_at": "2026-11-30T04:30:00Z",
+      "worker_id": "worker-1",
+      "chord_id": 472555280,
+      "grpc_addr": "127.0.0.1:50001",
+      "status": "WORKER_STATUS_ALIVE",
+      "role": "NODE_ROLE_WORKER",
       "attributes": {
-        "cpu_cores": 8,
-        "memory_gb": 16,
-        "os": "windows",
-        "arch": "amd64",
-        "zone": "lab-a"
-      }
+        "zone": "local-1"
+      },
+      "rtt_ms": 0.4,
+      "clock_offset_ms": 0.1,
+      "active_tasks": 0
     }
   ]
 }
@@ -89,33 +70,36 @@ Snapshot worker, ukuran ring Chord, status master/acting master, dan ringkasan m
 
 ## 3. `POST /api/v1/jobs`
 Mengantrekan job `train` baru ke Master (semantik RPC internal *at-most-once*).
+> **Penting:** Decoder JSON server memakai `DisallowUnknownFields()`, sehingga hanya field di bawah ini yang diperbolehkan.
 
 **Request Body**
 ```json
 {
-  "type": "train",
-  "dataset": {
-    "source": "synthetic",
-    "seed": 42,
-    "num_users": 2000,
-    "num_items": 500,
-    "ratings_json": null
-  },
-  "k": 20,
-  "max_workers": 4,
+  "job_type": "train",
+  "source": "synthetic",
+  "seed": 42,
+  "num_users": 300,
+  "num_items": 150,
+  "num_clusters": 5,
+  "top_k": 15,
+  "max_workers": 0,
   "requirements": ["memory_gb>=8"],
-  "throttle_ms": 150
+  "throttle_ms": 0,
+  "dataset_path": "",
+  "inline_ratings": []
 }
 ```
 
-**202 Accepted**
-- Header: `Location: /api/v1/jobs/job-20261130-001`
+**202 Accepted** (`Location: /api/v1/jobs/{job_id}`)
 ```json
 {
-  "job_id": "job-20261130-001",
-  "status": "PENDING",
-  "created_at": "2026-11-30T04:31:00Z",
-  "location": "/api/v1/jobs/job-20261130-001"
+  "job_id": "job-0001",
+  "job_type": "train",
+  "state": "PENDING",
+  "attempt": 1,
+  "world_size": 4,
+  "created_at": "2026-11-30T05:10:00Z",
+  "updated_at": "2026-11-30T05:10:00Z"
 }
 ```
 
@@ -127,74 +111,41 @@ Mendukung `If-None-Match` (`ETag`) dan `If-Modified-Since` (`Last-Modified`) →
 **200 OK**
 ```json
 {
-  "job_id": "job-20261130-001",
-  "type": "train",
-  "status": "RUNNING",
+  "job_id": "job-0001",
+  "job_type": "train",
+  "state": "SUCCEEDED",
   "attempt": 1,
-  "max_attempts": 3,
-  "phase": "RING_ALL_PAIRS",
-  "progress_pct": 68,
-  "created_at": "2026-11-30T04:31:00Z",
-  "updated_at": "2026-11-30T04:31:05Z",
-  "params": {
-    "source": "synthetic",
-    "seed": 42,
-    "k": 20,
-    "max_workers": 4,
-    "requirements": ["memory_gb>=8"],
-    "throttle_ms": 150
+  "world_size": 4,
+  "result": {
+    "model_version": "v1",
+    "pairs_compared": 11175,
+    "co_rated_pairs": 4200,
+    "total_ratings": 3600,
+    "num_workers": 4,
+    "duration_ms": 140,
+    "committed": true,
+    "phase_a_ms": 35,
+    "phase_b_ms": 95
   },
-  "ranks": [
-    {
-      "rank": 0,
-      "worker_id": "node-1",
-      "stage": "RING_ALL_PAIRS",
-      "round": 2,
-      "total_rounds": 3,
-      "progress_pct": 70,
-      "lamport_ts": 412,
-      "status": "RUNNING"
-    }
-  ],
-  "events": [
-    {
-      "lamport_ts": 412,
-      "vector_clock": { "node-1": 12, "node-2": 9 },
-      "node_id": "node-1",
-      "message": "Tahap B (Ring All-Pairs) putaran 2: Isend/Irecv selesai",
-      "at": "2026-11-30T04:31:05Z"
-    }
-  ],
-  "result": null,
-  "error": null
-}
-```
-
-Saat `status == "SUCCEEDED"`, `result` berisi ringkasan hasil & penghitung `Reduce(Sum)`:
-```json
-{
-  "model_version": "v4",
-  "duration_ms": 4820,
-  "pairs_compared": 124750,
-  "pairs_with_corater": 38910,
-  "total_ratings": 95400,
-  "taste_group_hit_rate": 0.84,
-  "two_phase_commit": "COMMITTED"
+  "error": "",
+  "created_at": "2026-11-30T05:10:00Z",
+  "updated_at": "2026-11-30T05:10:01Z",
+  "completed_at": "2026-11-30T05:10:01Z"
 }
 ```
 
 ---
 
 ## 5. `DELETE /api/v1/jobs/{job_id}`
-- Jika job `PENDING` atau `RUNNING`: membatalkan eksekusi → status menjadi `CANCELLED`.
-- Jika job terminal (`SUCCEEDED`, `FAILED`, `CANCELLED`): menghapus rekaman job dan mengevakuasi dari L1 edge cache Gateway.
+- Jika job `PENDING` atau `RUNNING`: membatalkan eksekusi (`cancelled: true`, `final_state: "CANCELLED"`).
+- Jika job terminal (`SUCCEEDED`, `FAILED`, `CANCELLED`): menghapus rekaman job (`deleted: true`, `cancelled: false`) dan mengevakuasi dari L1 edge cache Gateway.
 
 **200 OK**
 ```json
 {
-  "job_id": "job-20261130-001",
-  "action": "cancelled",
-  "status": "CANCELLED"
+  "deleted": true,
+  "cancelled": true,
+  "final_state": "CANCELLED"
 }
 ```
 
@@ -206,52 +157,42 @@ Query `limit`: `1..50` (default `10`).
 **200 OK**
 ```json
 {
-  "user_id": "u-101",
-  "limit": 10,
-  "model_version": "v3",
+  "user_id": "user-00001",
+  "model_version": "v1",
   "source": "edge",
-  "latency_ms": 2.4,
+  "latency_ms": 1.25,
   "cold_start": false,
-  "anchor_item": {
-    "item_id": "i-014",
-    "title": "Orbital Horizon",
-    "rating": 5
-  },
-  "rated_items": [
-    { "item_id": "i-014", "title": "Orbital Horizon", "category": "Sci-Fi" }
-  ],
   "recommendations": [
     {
-      "rank": 1,
-      "item_id": "i-088",
-      "title": "Solaris Protocol",
+      "item_id": "item-00006",
+      "title": "Rahasia Harmoni #6",
       "category": "Sci-Fi",
-      "year": 2024,
-      "score": 0.9421,
-      "reason": "Mirip dengan Orbital Horizon (sim 0.94)",
-      "chord_key": "m:v3:i:i-088"
+      "score": 4.721,
+      "reason": "Mirip dengan Cahaya Nusantara #1"
     }
   ],
-  "because_you_liked": [
-    {
-      "item_id": "i-088",
-      "title": "Solaris Protocol",
-      "category": "Sci-Fi",
-      "year": 2024,
-      "score": 0.9421,
-      "reason": "Tetangga teratas dari Orbital Horizon"
-    }
-  ],
+  "because_you_liked": {
+    "anchor_item_id": "item-00001",
+    "anchor_title": "Cahaya Nusantara #1",
+    "items": [
+      {
+        "item_id": "item-00006",
+        "title": "Rahasia Harmoni #6",
+        "category": "Sci-Fi",
+        "score": 0.912,
+        "reason": "Kemiripan 0.91 dengan Cahaya Nusantara #1"
+      }
+    ]
+  },
   "popular": [
     {
-      "item_id": "i-001",
-      "title": "The Meridian Signal",
-      "category": "Thriller",
-      "year": 2025,
-      "score": 0.8800,
-      "reason": "Item paling populer di katalog"
+      "item_id": "item-00010",
+      "title": "Bintang Waktu #10",
+      "category": "Aksi",
+      "score": 4.85,
+      "reason": "Sedang populer (24 rating)"
     }
   ]
 }
 ```
-> Nilai `source` harus salah satu dari `"edge"` (L1 Gateway), `"lease"` (L2 Block Cache), atau `"chord"` (Chord DHT Lookup).
+> Nilai `source` adalah `"edge"` (L1 Gateway), `"lease"` (L2 Block Cache), atau `"chord"` (Chord DHT Lookup).

@@ -1,8 +1,7 @@
 /**
  * Controller Antarmuka Web COCOK (Vanilla JavaScript tanpa framework/build).
- * Mengelola navigasi 3 panel (Recommend, Train, Cluster), polling otomatis cluster & job,
- * pelacakan cache L1/L2/Chord, jejak latensi, log Lamport/Vector Clock, inspektor cincin Chord R=2,
- * serta modal detail item dengan focus trap aksesibel.
+ * Tersambung langsung dengan REST API internal/gateway/gateway.go dan mendukung
+ * deteksi otomatis server Go (/healthz) vs mode Simulator offline.
  */
 (function (global) {
   'use strict';
@@ -48,14 +47,20 @@
   }
 
   /**
-   * Menampilkan banner error terstruktur (format RFC 9457 application/problem+json).
-   * @param {Object} err - Objek error hasil normalisasi COCOK_API.
+   * Menampilkan banner error terstruktur (mendukung problem+json maupun string error biasa).
+   * @param {Object|string} err - Objek error atau pesan teks.
    */
   function showError(err) {
     var banner = $('error-banner');
-    $('error-title').textContent = (err.title || 'Terjadi Kesalahan') + (err.status ? ' (' + err.status + ')' : '');
-    $('error-detail').textContent = err.detail || 'Permintaan gagal diproses.';
-    $('error-meta').textContent = (err.type ? err.type + ' · ' : '') + (err.instance || '');
+    if (typeof err === 'string') {
+      $('error-title').textContent = 'Terjadi Kesalahan';
+      $('error-detail').textContent = err;
+      $('error-meta').textContent = '';
+    } else {
+      $('error-title').textContent = (err.title || 'Terjadi Kesalahan') + (err.status ? ' (' + err.status + ')' : '');
+      $('error-detail').textContent = err.detail || err.message || 'Permintaan gagal diproses.';
+      $('error-meta').textContent = (err.type ? err.type + ' · ' : '') + (err.instance || '');
+    }
     banner.hidden = false;
   }
 
@@ -65,16 +70,35 @@
   }
 
   /**
-   * Mengembalikan palet warna poster SVG berdasarkan kategori item.
+   * Memformat chord_id uint32 (atau string hex) ke representasi heksadesimal 32-bit yang konsisten.
+   * @param {number|string} chordId - Nilai identifier Chord 32-bit.
+   * @returns {string} String hex seperti 0x1c2a9f10.
+   */
+  function formatChordHex(chordId) {
+    if (chordId == null || chordId === '') return '—';
+    if (typeof chordId === 'string' && chordId.indexOf('0x') === 0) return chordId;
+    var num = Number(chordId);
+    if (isNaN(num)) return String(chordId);
+    return '0x' + (num >>> 0).toString(16).padStart(8, '0');
+  }
+
+  /**
+   * Mengembalikan palet warna poster SVG berdasarkan kategori item dari dataset.go maupun katalog umum.
    * @param {string} cat - Nama kategori/genre.
    * @returns {Object} Objek warna latar, garis, dan aksen.
    */
   function categoryPalette(cat) {
     var map = {
       'Sci-Fi': { bg: '#0c1926', stroke: '#38bdf8', accent: '#0ea5e9' },
+      'Aksi': { bg: '#221314', stroke: '#fb7185', accent: '#ef4444' },
       'Drama': { bg: '#1e1611', stroke: '#fbbf24', accent: '#f59e0b' },
-      'Thriller': { bg: '#201116', stroke: '#fb7185', accent: '#ef4444' },
-      'Documentary': { bg: '#0d1d17', stroke: '#34d399', accent: '#10b981' }
+      'Komedi': { bg: '#1c1b10', stroke: '#facc15', accent: '#eab308' },
+      'Dokumenter': { bg: '#0d1d17', stroke: '#34d399', accent: '#10b981' },
+      'Documentary': { bg: '#0d1d17', stroke: '#34d399', accent: '#10b981' },
+      'Misteri': { bg: '#171321', stroke: '#c084fc', accent: '#a855f7' },
+      'Animasi': { bg: '#0f1c20', stroke: '#2dd4bf', accent: '#14b8a6' },
+      'Petualangan': { bg: '#181a10', stroke: '#a3e635', accent: '#84cc16' },
+      'Thriller': { bg: '#201116', stroke: '#fb7185', accent: '#ef4444' }
     };
     return map[cat] || { bg: '#15181e', stroke: '#a1a1aa', accent: '#71717a' };
   }
@@ -88,7 +112,7 @@
   function buildPosterSvg(item) {
     var catLabel = item.category || 'ITEM';
     var pal = categoryPalette(catLabel);
-    var idText = String(item.item_id || 'i-000');
+    var idText = String(item.item_id || 'item-00000');
     var hash = 0;
     for (var i = 0; i < idText.length; i++) {
       hash = (hash * 31 + idText.charCodeAt(i)) % 360;
@@ -102,7 +126,7 @@
       '<circle cx="' + cx + '" cy="' + cy + '" r="22" fill="' + pal.accent + '" opacity="0.18"/>' +
       '<path d="M0 118 L240 82" stroke="' + pal.stroke + '" stroke-width="1" opacity="0.18"/>' +
       '<text x="14" y="24" fill="' + pal.stroke + '" font-family="monospace" font-size="11" font-weight="600">' + esc(String(catLabel).toUpperCase()) + '</text>' +
-      '<text x="14" y="132" fill="#e4e4e7" font-family="monospace" font-size="11" opacity="0.75">' + esc(idText) + ' · ' + esc(item.year || '') + '</text>' +
+      '<text x="14" y="132" fill="#e4e4e7" font-family="monospace" font-size="11" opacity="0.75">' + esc(idText) + '</text>' +
       '</svg>'
     );
   }
@@ -132,8 +156,6 @@
   /**
    * Merender indikator jalur cache (L1 Edge -> L2 Lease -> Chord DHT), latensi, dan versi model,
    * serta menyimpan riwayat 5 permintaan terakhir untuk perbandingan latensi Demo #3.
-   * @param {Object} payload - Respons JSON rekomendasi.
-   * @param {number} clientMs - Waktu tempuh yang diukur sisi klien (ms).
    */
   function renderCacheTrace(payload, clientMs) {
     var badge = $('rec-source-badge');
@@ -153,7 +175,6 @@
     l2.className = 'hop-pill';
     dht.className = 'hop-pill';
 
-    // Menandai lapisan yang miss dan lapisan yang akhirnya melayani permintaan
     if (src === 'edge') {
       l1.classList.add('is-hit');
     } else if (src === 'lease') {
@@ -165,7 +186,6 @@
       dht.classList.add('is-hit');
     }
 
-    // Catat 5 permintaan terakhir untuk membandingkan cold vs warm latency
     ui.latencyLog.unshift({
       user: payload.user_id,
       source: src.toUpperCase(),
@@ -183,8 +203,7 @@
   }
 
   /**
-   * Merender daftar item yang sudah dinilai user (membuktikan FR-06: item ternilai dikeluarkan).
-   * @param {Object} payload - Payload rekomendasi.
+   * Merender informasi anchor/item yang pernah dinilai agar pembuktian FR-06 (item ternilai dikeluarkan) terlihat jelas.
    */
   function renderRatedHistory(payload) {
     var container = $('rec-rated-list');
@@ -192,9 +211,15 @@
       container.innerHTML = '<span class="muted">User belum memiliki rating (menggunakan fallback populer).</span>';
       return;
     }
-    var rated = payload.rated_items || (payload.anchor_item ? [payload.anchor_item] : []);
+    var rated = payload.rated_items || [];
+    if (rated.length === 0 && payload.because_you_liked && payload.because_you_liked.anchor_item_id) {
+      rated = [{
+        item_id: payload.because_you_liked.anchor_item_id,
+        title: payload.because_you_liked.anchor_title || payload.because_you_liked.anchor_item_id
+      }];
+    }
     if (rated.length === 0) {
-      container.innerHTML = '<span class="muted">Profil terdeteksi; item yang pernah dinilai disaring di server.</span>';
+      container.innerHTML = '<span class="muted">Profil terdeteksi; seluruh item yang pernah dinilai telah dikeluarkan dari hasil.</span>';
       return;
     }
     container.innerHTML = rated.map(function (item) {
@@ -204,8 +229,7 @@
 
   /**
    * Merender deretan kartu item bergaya beranda layanan streaming ke dalam wadah rak.
-   * @param {HTMLElement} container - Elemen wadah rak kartu.
-   * @param {Array<Object>} items - Daftar item rekomendasi.
+   * Menampilkan skor aktual (Skor X.XX) karena agregasi CF gateway.go memakai pembobotan similaritas * rating.
    */
   function renderCardList(container, items) {
     if (!items || items.length === 0) {
@@ -213,15 +237,15 @@
       return;
     }
     container.innerHTML = items.map(function (item) {
-      var pct = Math.round(Number(item.score || 0) * 100);
+      var scoreText = Number(item.score || 0).toFixed(2);
       return (
         '<button type="button" class="media-card" data-item-id="' + esc(item.item_id) + '">' +
         '  <div class="media-card__poster">' +
              buildPosterSvg(item) +
-        '    <span class="media-card__score tabular">' + pct + '%</span>' +
+        '    <span class="media-card__score tabular">Skor ' + esc(scoreText) + '</span>' +
         '  </div>' +
         '  <div class="media-card__body">' +
-        '    <span class="media-card__title" title="' + esc(item.title) + '">' + esc(item.title) + '</span>' +
+        '    <span class="media-card__title" title="' + esc(item.title || item.item_id) + '">' + esc(item.title || item.item_id) + '</span>' +
         '    <div class="media-card__meta"><span>' + esc(item.category || 'Item') + '</span><span class="mono tabular">' + Number(item.score || 0).toFixed(3) + '</span></div>' +
         '    <span class="media-card__reason">' + esc(item.reason || '') + '</span>' +
         '  </div>' +
@@ -232,48 +256,53 @@
 
   /**
    * Memperbarui seluruh tampilan panel Recommend (mode Streaming Showcase maupun mode Tabel).
-   * @param {Object} payload - Payload JSON dari endpoint rekomendasi.
-   * @param {number} clientMs - Latensi terukur di browser.
+   * Mendukung format object `because_you_liked: { anchor_item_id, anchor_title, items }` dari gateway.go.
    */
   function renderRecommendations(payload, clientMs) {
     ui.lastRecPayload = payload;
     renderCacheTrace(payload, clientMs);
     renderRatedHistory(payload);
 
+    var recs = payload.recommendations || [];
     $('stream-primary-title').textContent = payload.cold_start
       ? 'Populer untuk Pengguna Baru (' + payload.user_id + ')'
       : 'Rekomendasi untuk ' + payload.user_id;
-    $('stream-primary-count').textContent = (payload.recommendations || []).length + ' item';
-    renderCardList($('shelf-primary'), payload.recommendations);
+    $('stream-primary-count').textContent = recs.length + ' item';
+    renderCardList($('shelf-primary'), recs);
 
-    // Baris "Karena kamu menyukai X" hanya muncul untuk pengguna yang sudah punya riwayat
+    // Tangani format objek BecauseYouLikedShelf dari gateway.go (atau array jika fallback)
     var secBecause = $('section-because');
-    if (!payload.cold_start && payload.anchor_item && payload.because_you_liked && payload.because_you_liked.length > 0) {
+    var bObj = payload.because_you_liked;
+    var bItems = Array.isArray(bObj) ? bObj : (bObj && Array.isArray(bObj.items) ? bObj.items : []);
+    var anchorTitle = (!Array.isArray(bObj) && bObj && bObj.anchor_title) || '';
+
+    if (!payload.cold_start && bItems.length > 0 && anchorTitle) {
       secBecause.hidden = false;
-      $('stream-because-title').textContent = 'Karena kamu menyukai ' + payload.anchor_item.title;
-      renderCardList($('shelf-because'), payload.because_you_liked);
+      $('stream-because-title').textContent = 'Karena kamu menyukai ' + anchorTitle;
+      renderCardList($('shelf-because'), bItems);
     } else {
       secBecause.hidden = true;
     }
 
-    renderCardList($('shelf-popular'), payload.popular || payload.recommendations);
+    renderCardList($('shelf-popular'), payload.popular || recs);
 
     // Merender tabel detail skor untuk inspeksi teknis (Fase 1 PRD)
     var tbody = $('rec-table-body');
-    var rows = payload.recommendations || [];
-    if (rows.length === 0) {
+    if (recs.length === 0) {
       tbody.innerHTML = '<tr><td colspan="7" class="muted">Tidak ada rekomendasi.</td></tr>';
     } else {
-      tbody.innerHTML = rows.map(function (item, idx) {
+      var ver = payload.model_version || 'v1';
+      tbody.innerHTML = recs.map(function (item, idx) {
+        var cKey = payload.cold_start ? ('m:' + ver + ':popular') : ('m:' + ver + ':i:' + item.item_id);
         return (
           '<tr>' +
-          '<td class="mono tabular">' + esc(item.rank || idx + 1) + '</td>' +
+          '<td class="mono tabular">' + (idx + 1) + '</td>' +
           '<td class="mono">' + esc(item.item_id) + '</td>' +
-          '<td><strong>' + esc(item.title) + '</strong></td>' +
+          '<td><strong>' + esc(item.title || item.item_id) + '</strong></td>' +
           '<td>' + esc(item.category || '—') + '</td>' +
           '<td class="num">' + Number(item.score || 0).toFixed(4) + '</td>' +
           '<td class="muted">' + esc(item.reason || '—') + '</td>' +
-          '<td class="mono muted">' + esc(item.chord_key || ('m:' + (payload.model_version || 'v1') + ':i:' + item.item_id)) + '</td>' +
+          '<td class="mono muted">' + esc(cKey) + '</td>' +
           '</tr>'
         );
       }).join('');
@@ -281,19 +310,18 @@
   }
 
   /**
-   * Mengambil data rekomendasi berdasarkan input User ID dan Limit pada form panel Recommend,
-   * disertai validasi klien yang memunculkan banner RFC 9457 jika input tidak valid.
+   * Mengambil data rekomendasi berdasarkan input User ID dan Limit pada form panel Recommend.
    */
   async function loadRecommendations() {
     clearError();
     var userId = $('rec-user-id').value.trim();
     var limit = Number($('rec-limit').value);
     if (!userId) {
-      showError({ status: 400, title: 'User ID Wajib Diisi', detail: 'Masukkan User ID (misalnya u-101 atau u-999).', instance: '/api/v1/users//recommendations' });
+      showError({ status: 400, title: 'Invalid User ID', detail: 'user_id tidak boleh kosong (contoh: user-00001).', instance: '/api/v1/users//recommendations' });
       return;
     }
     if (isNaN(limit) || limit < 1 || limit > 50) {
-      showError({ status: 400, title: 'Limit Tidak Valid', detail: 'Nilai limit harus berada di antara 1 sampai 50.', instance: '/api/v1/users/' + userId + '/recommendations' });
+      showError({ status: 400, title: 'Invalid Limit', detail: 'limit harus bilangan bulat antara 1 sampai 50.', instance: '/api/v1/users/' + userId + '/recommendations' });
       return;
     }
 
@@ -309,14 +337,12 @@
     }
   }
 
-  /**
-   * Mencari objek item di dalam payload rekomendasi terakhir berdasarkan item_id.
-   * @param {string} itemId - ID item yang diklik.
-   * @returns {Object|null} Objek item atau null bila tidak ada.
-   */
+  /** Mencari objek item di dalam payload rekomendasi terakhir berdasarkan item_id. */
   function findItemById(itemId) {
     if (!ui.lastRecPayload) return null;
-    var lists = [ui.lastRecPayload.recommendations, ui.lastRecPayload.because_you_liked, ui.lastRecPayload.popular];
+    var bObj = ui.lastRecPayload.because_you_liked;
+    var bItems = Array.isArray(bObj) ? bObj : (bObj && bObj.items) || [];
+    var lists = [ui.lastRecPayload.recommendations, bItems, ui.lastRecPayload.popular];
     for (var i = 0; i < lists.length; i++) {
       var list = lists[i] || [];
       for (var j = 0; j < list.length; j++) {
@@ -326,23 +352,20 @@
     return null;
   }
 
-  /**
-   * Membuka modal detail item untuk menampilkan skor similaritas, alasan, dan kunci Chord DHT.
-   * @param {string} itemId - ID item target.
-   * @param {HTMLElement} triggerEl - Elemen tombol pemicu agar fokus dapat dikembalikan saat tutup.
-   */
+  /** Membuka modal detail item untuk menampilkan skor similaritas, alasan, dan kunci Chord DHT. */
   function openItemModal(itemId, triggerEl) {
     var item = findItemById(itemId);
     if (!item) return;
     ui.lastFocusedBeforeModal = triggerEl || document.activeElement;
     $('modal-item-id').textContent = item.item_id;
-    $('modal-item-title').textContent = item.title;
+    $('modal-item-title').textContent = item.title || item.item_id;
 
     var ver = (ui.lastRecPayload && ui.lastRecPayload.model_version) || 'v1';
-    var chordKey = item.chord_key || ('m:' + ver + ':i:' + item.item_id);
+    var isPopularOnly = ui.lastRecPayload && ui.lastRecPayload.cold_start;
+    var chordKey = isPopularOnly ? ('m:' + ver + ':popular') : ('m:' + ver + ':i:' + item.item_id);
     $('modal-item-body').innerHTML =
-      '<div class="modal__row"><span>Kategori</span><strong>' + esc(item.category || '—') + ' (' + esc(item.year || '—') + ')</strong></div>' +
-      '<div class="modal__row"><span>Skor Similaritas</span><strong class="mono tabular">' + Number(item.score || 0).toFixed(4) + '</strong></div>' +
+      '<div class="modal__row"><span>Kategori</span><strong>' + esc(item.category || '—') + '</strong></div>' +
+      '<div class="modal__row"><span>Skor Rekomendasi</span><strong class="mono tabular">' + Number(item.score || 0).toFixed(4) + '</strong></div>' +
       '<div class="modal__row"><span>Alasan</span><strong>' + esc(item.reason || '—') + '</strong></div>' +
       '<div class="modal__row"><span>Kunci Chord DHT</span><code class="mono">' + esc(chordKey) + '</code></div>';
     $('item-modal').hidden = false;
@@ -357,10 +380,7 @@
     }
   }
 
-  /**
-   * Menjaga fokus tombol Tab / Shift+Tab tetap di dalam dialog modal saat terbuka (focus trap).
-   * @param {KeyboardEvent} e - Event keyboard.
-   */
+  /** Menjaga fokus tombol Tab / Shift+Tab tetap di dalam dialog modal saat terbuka (focus trap). */
   function trapModalFocus(e) {
     if (e.key !== 'Tab' || $('item-modal').hidden) return;
     var modalEl = $('item-modal').querySelector('.modal');
@@ -379,10 +399,7 @@
 
   /* ==================== PANEL TRAIN ==================== */
 
-  /**
-   * Menyinkronkan data job terbaru ke daftar riwayat job lokal UI.
-   * @param {Object} job - Objek status job.
-   */
+  /** Menyinkronkan data job terbaru ke daftar riwayat job lokal UI. */
   function syncJobRecord(job) {
     var idx = ui.jobHistory.findIndex(function (j) { return j.job_id === job.job_id; });
     if (idx === -1) {
@@ -393,22 +410,19 @@
     renderJobHistory();
   }
 
-  /**
-   * Merender daftar riwayat job training beserta ringkasan worker (P), durasi,
-   * serta perbandingan speedup (mis. P=4 dibanding P=1) untuk Demo #2 & NFR-03.
-   */
+  /** Merender daftar riwayat job training beserta jumlah worker (P), durasi, dan speedup. */
   function renderJobHistory() {
     var wrap = $('job-history-list');
     $('job-history-count').textContent = ui.jobHistory.length + ' job';
 
-    // Hitung speedup otomatis jika terdapat job SUCCEEDED untuk P=1 dan P>1
-    var succeeded = ui.jobHistory.filter(function (j) { return j.status === 'SUCCEEDED' && j.result && j.result.duration_ms > 0; });
-    var baselineP1 = succeeded.find(function (j) { return (j.ranks || []).length === 1; });
-    var multiP = succeeded.find(function (j) { return (j.ranks || []).length > 1; });
+    var succeeded = ui.jobHistory.filter(function (j) { return j.state === 'SUCCEEDED' && j.result && j.result.duration_ms > 0; });
+    var baselineP1 = succeeded.find(function (j) { return (j.world_size || (j.result && j.result.num_workers)) === 1; });
+    var multiP = succeeded.find(function (j) { return (j.world_size || (j.result && j.result.num_workers)) > 1; });
     var speedupBadge = $('job-speedup-badge');
     if (baselineP1 && multiP) {
+      var pMulti = multiP.world_size || multiP.result.num_workers;
       var ratio = baselineP1.result.duration_ms / multiP.result.duration_ms;
-      speedupBadge.textContent = 'Speedup P=' + multiP.ranks.length + ' vs P=1: ' + ratio.toFixed(2) + 'x';
+      speedupBadge.textContent = 'Speedup P=' + pMulti + ' vs P=1: ' + ratio.toFixed(2) + 'x';
       speedupBadge.hidden = false;
     } else {
       speedupBadge.hidden = true;
@@ -420,61 +434,63 @@
     }
     wrap.innerHTML = ui.jobHistory.map(function (j) {
       var selected = j.job_id === ui.activeJobId ? ' is-selected' : '';
-      var pCount = (j.ranks && j.ranks.length) || (j.params && j.params.max_workers) || '?';
-      var durText = j.result && j.result.duration_ms ? ' · ' + j.result.duration_ms + ' ms' : '';
+      var pCount = j.world_size || (j.result && j.result.num_workers) || '?';
+      var durText = j.result && j.result.duration_ms != null ? ' · ' + j.result.duration_ms + ' ms' : '';
       return (
         '<button type="button" class="history-item' + selected + '" data-job-id="' + esc(j.job_id) + '">' +
-        '  <span><strong class="mono">' + esc(j.job_id) + '</strong> <span class="muted">· P=' + esc(pCount) + ' · ' + esc(j.phase || j.status) + esc(durText) + '</span></span>' +
-        '  <span class="mono tabular">' + esc(j.status) + ' (' + esc(j.progress_pct || 0) + '%)</span>' +
+        '  <span><strong class="mono">' + esc(j.job_id) + '</strong> <span class="muted">· P=' + esc(pCount) + esc(durText) + '</span></span>' +
+        '  <span class="mono tabular">' + esc(j.state) + '</span>' +
         '</button>'
       );
     }).join('');
   }
 
   /**
-   * Merender monitor detail eksekusi job aktif: status, attempt, ETag/Last-Modified, 304 hits,
-   * stepper 3 tahap (MapReduce -> Ring All-Pairs -> 2PC), progres rank, hasil Reduce, dan log Lamport.
-   * @param {Object} job - Payload detail job.
-   * @param {string} etag - Nilai header ETag terbaru.
+   * Merender monitor detail eksekusi JobJSON milik gateway.go (`state`, `world_size`, `attempt`,
+   * `result`, `error`, serta telemetry tambahan `ranks`/`events` jika disediakan simulator).
    */
   function renderActiveJob(job, etag) {
+    var st = job.state || 'UNKNOWN';
     $('job-id-display').textContent = job.job_id;
     var statusBadge = $('job-status-badge');
-    statusBadge.textContent = job.status;
-    statusBadge.className = 'status-pill-sm status-pill-sm--' + String(job.status || '').toLowerCase();
+    statusBadge.textContent = st;
+    statusBadge.className = 'status-pill-sm status-pill-sm--' + st.toLowerCase();
 
-    $('job-attempt-val').textContent = (job.attempt || 1) + ' / ' + (job.max_attempts || 3);
+    $('job-attempt-val').textContent = (job.attempt || 1) + ' / 3';
     $('job-etag-val').textContent = etag || job.updated_at || '—';
     $('job-304-val').textContent = String(ui.poll304Hits);
-    $('job-pct-val').textContent = (job.progress_pct || 0) + '%';
+    $('job-pct-val').textContent = String(job.world_size || (job.result && job.result.num_workers) || '—');
 
     var actionBtn = $('btn-job-action');
     actionBtn.hidden = false;
-    actionBtn.textContent = (job.status === 'PENDING' || job.status === 'RUNNING') ? 'Batalkan Job' : 'Hapus Rekaman';
+    actionBtn.textContent = (st === 'PENDING' || st === 'RUNNING') ? 'Batalkan Job' : 'Hapus Rekaman';
 
     // Perbarui visualisasi stepper 3 fase eksekusi
     var stageOrder = ['MAP_REDUCE', 'RING_ALL_PAIRS', 'TWO_PHASE_COMMIT'];
-    var activeIdx = stageOrder.indexOf(job.phase);
+    var activeIdx = stageOrder.indexOf(job.phase || '');
     var steps = $('job-stepper').querySelectorAll('.stepper__step');
     steps.forEach(function (el, idx) {
       el.classList.remove('is-active', 'is-done', 'is-aborted');
-      if (job.status === 'SUCCEEDED' || job.phase === 'COMMITTED') {
+      if (st === 'SUCCEEDED' || job.phase === 'COMMITTED') {
         el.classList.add('is-done');
-      } else if (job.status === 'FAILED') {
+      } else if (st === 'FAILED') {
         if (idx < activeIdx) el.classList.add('is-done');
-        else if (idx === activeIdx || (activeIdx === -1 && idx === 0)) el.classList.add('is-aborted');
-      } else if (activeIdx !== -1) {
-        if (idx < activeIdx) el.classList.add('is-done');
-        else if (idx === activeIdx) el.classList.add('is-active');
+        else if (idx === activeIdx || (activeIdx === -1 && idx === 2)) el.classList.add('is-aborted');
+      } else if (st === 'RUNNING') {
+        if (activeIdx !== -1) {
+          if (idx < activeIdx) el.classList.add('is-done');
+          else if (idx === activeIdx) el.classList.add('is-active');
+        } else {
+          // Pada Live API (tanpa field phase), tandai langkah sedang berjalan paralel
+          el.classList.add('is-active');
+        }
       }
     });
 
-    // Progres tiap rank MPI beserta cap jam logis Lamport
+    // Progres per rank MPI: gunakan ranks[] dari simulator atau world_size dari Live API
     var ranksWrap = $('job-ranks-list');
     var ranks = job.ranks || [];
-    if (ranks.length === 0) {
-      ranksWrap.innerHTML = '<p class="empty-hint">Menunggu scheduler mengalokasikan rank MPI...</p>';
-    } else {
+    if (ranks.length > 0) {
       ranksWrap.innerHTML = ranks.map(function (r) {
         return (
           '<div class="rank-row">' +
@@ -484,24 +500,39 @@
           '</div>'
         );
       }).join('');
+    } else if (job.world_size > 0) {
+      var fallbackPct = st === 'SUCCEEDED' ? 100 : (st === 'RUNNING' ? 60 : 0);
+      var rowsHtml = [];
+      for (var rIdx = 0; rIdx < job.world_size; rIdx++) {
+        rowsHtml.push(
+          '<div class="rank-row">' +
+          '  <span class="mono">MPI Rank ' + rIdx + '</span>' +
+          '  <div class="progress-track"><div class="progress-fill" style="width:' + fallbackPct + '%"></div></div>' +
+          '  <span class="mono tabular muted">' + esc(st) + '</span>' +
+          '</div>'
+        );
+      }
+      ranksWrap.innerHTML = rowsHtml.join('');
+    } else {
+      ranksWrap.innerHTML = '<p class="empty-hint">Menunggu scheduler mengalokasikan rank MPI...</p>';
     }
 
-    // Ringkasan metrik hasil Reduce(Sum) saat job selesai
+    // Ringkasan metrik hasil JobResultJSON Go
     var resStrip = $('job-result-strip');
     if (job.result) {
       resStrip.hidden = false;
-      $('res-model-ver').textContent = (job.result.model_version || '—') + ' · ' + (job.result.two_phase_commit || '—');
-      $('res-duration').textContent = (job.result.duration_ms || 0) + ' ms';
+      var commitTag = job.result.committed ? 'COMMITTED' : 'ABORTED';
+      $('res-model-ver').textContent = (job.result.model_version || '—') + ' · ' + commitTag;
+      $('res-duration').textContent =
+        (job.result.duration_ms || 0) + ' ms (' + (job.result.phase_a_ms || 0) + '/' + (job.result.phase_b_ms || 0) + ')';
       $('res-pairs').textContent = Number(job.result.pairs_compared || 0).toLocaleString('id-ID');
+      $('res-coraters').textContent = Number(job.result.co_rated_pairs || 0).toLocaleString('id-ID');
       $('res-ratings').textContent = Number(job.result.total_ratings || 0).toLocaleString('id-ID');
-      $('res-hitrate').textContent = job.result.taste_group_hit_rate
-        ? Math.round(job.result.taste_group_hit_rate * 100) + '%'
-        : '—';
     } else {
       resStrip.hidden = true;
     }
 
-    // Render log urutan peristiwa Lamport & Vector Clock bila tersedia
+    // Render log Lamport & Vector Clock bila tersedia
     var eventsBox = $('job-events-box');
     var events = job.events || [];
     if (events.length > 0) {
@@ -524,14 +555,13 @@
     }
 
     if (job.error) {
-      showError(job.error);
+      showError(typeof job.error === 'string'
+        ? { status: 500, title: 'Job Execution Error', detail: job.error, instance: '/api/v1/jobs/' + job.job_id }
+        : job.error);
     }
   }
 
-  /**
-   * Melakukan satu siklus polling GET /api/v1/jobs/{id}.
-   * Menghitung respons 304 Not Modified ketika ETag/Last-Modified belum berubah dan menghentikan polling bila terminal.
-   */
+  /** Melakukan satu siklus polling GET /api/v1/jobs/{id} dengan Conditional GET (304). */
   async function pollActiveJob() {
     if (!ui.activeJobId) return;
     try {
@@ -544,7 +574,8 @@
       renderActiveJob(res.data, res.etag || res.lastModified);
       syncJobRecord(res.data);
 
-      if (res.data.status === 'SUCCEEDED' || res.data.status === 'FAILED' || res.data.status === 'CANCELLED') {
+      var st = res.data.state;
+      if (st === 'SUCCEEDED' || st === 'FAILED' || st === 'CANCELLED') {
         stopJobPolling();
         refreshCluster();
       }
@@ -554,10 +585,7 @@
     }
   }
 
-  /**
-   * Memulai polling berkala setiap 450 ms untuk memantau job tertentu.
-   * @param {string} jobId - ID job yang akan dipantau.
-   */
+  /** Memulai polling berkala setiap 450 ms untuk memantau job tertentu. */
   function startJobPolling(jobId) {
     stopJobPolling();
     ui.activeJobId = jobId;
@@ -575,40 +603,38 @@
   }
 
   /**
-   * Menangani submit form Train (POST /api/v1/jobs), termasuk validasi JSON inline
-   * dan simulasi pengiriman ulang duplikat RPC (at-most-once).
-   * @param {SubmitEvent} e - Event submit form.
+   * Menangani submit form Train (POST /api/v1/jobs).
+   * Membentuk JSON flat persis seperti submitJobJSONRequest pada gateway.go (DisallowUnknownFields).
    */
   async function handleSubmitTrain(e) {
     e.preventDefault();
     clearError();
 
     var source = $('train-source').value;
-    var ratingsJson = null;
-    if (source === 'json') {
+    var inlineRatings = [];
+    if (source === 'inline') {
       try {
-        ratingsJson = JSON.parse($('train-ratings-json').value || '[]');
+        inlineRatings = JSON.parse($('train-ratings-json').value || '[]');
       } catch (_) {
-        showError({ status: 400, title: 'JSON Tidak Valid', detail: 'Format ratings JSON tidak bisa di-parse.', instance: '/api/v1/jobs' });
+        showError({ status: 400, title: 'Invalid JSON', detail: 'Format inline_ratings JSON tidak dapat di-parse.', instance: '/api/v1/jobs' });
         return;
       }
     }
 
     var reqRaw = $('train-requirements').value.trim();
     var payload = {
-      type: 'train',
-      dataset: {
-        source: source,
-        seed: Number($('train-seed').value),
-        num_users: Number($('train-users').value),
-        num_items: Number($('train-items').value),
-        ratings_json: ratingsJson
-      },
-      k: Number($('train-k').value),
-      max_workers: Number($('train-max-workers').value),
+      job_type: 'train',
+      source: source,
+      seed: Number($('train-seed').value) || 42,
+      num_users: Number($('train-users').value) || 0,
+      num_items: Number($('train-items').value) || 0,
+      num_clusters: Number($('train-clusters').value) || 5,
+      top_k: Number($('train-k').value) || 15,
+      max_workers: Number($('train-max-workers').value) || 0,
       requirements: reqRaw ? reqRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [],
-      requirements_raw: reqRaw,
-      throttle_ms: Number($('train-throttle').value)
+      throttle_ms: Number($('train-throttle').value) || 0,
+      dataset_path: source === 'movielens' ? $('train-dataset-path').value.trim() : '',
+      inline_ratings: source === 'inline' ? inlineRatings : []
     };
 
     var simOpts = {
@@ -626,7 +652,6 @@
     try {
       var created = await global.COCOK_API.submitJob(payload, simOpts);
       if (dupTest) {
-        // Simulasi retry RPC akibat balasan hilang -> harus mengembalikan job_id yang sama persis
         await global.COCOK_API.submitJob(payload, simOpts);
       }
       startJobPolling(created.job_id);
@@ -639,13 +664,14 @@
 
   /**
    * Menangani tombol aksi job (membatalkan job aktif atau menghapus rekaman job terminal).
+   * Memakai format respons DeleteJob Go: `{ deleted, cancelled, final_state }`.
    */
   async function handleJobAction() {
     if (!ui.activeJobId) return;
     clearError();
     try {
       var res = await global.COCOK_API.deleteJob(ui.activeJobId);
-      if (res.action === 'deleted') {
+      if (res && res.deleted && !res.cancelled) {
         ui.jobHistory = ui.jobHistory.filter(function (j) { return j.job_id !== ui.activeJobId; });
         ui.activeJobId = null;
         stopJobPolling();
@@ -667,59 +693,55 @@
 
   /* ==================== PANEL CLUSTER ==================== */
 
-  /**
-   * Mencari successor hidup berikutnya di cincin Chord sebagai pemegang backup replika (R=2).
-   * @param {Array<Object>} workers - Daftar node.
-   * @param {string} nodeId - ID node primary terpilih.
-   * @returns {Object|null} Node backup successor atau null jika tidak ada node hidup lain.
-   */
-  function findBackupSuccessor(workers, nodeId) {
-    var idx = workers.findIndex(function (w) { return w.id === nodeId; });
-    if (idx === -1 || workers.length < 2) return null;
-    for (var offset = 1; offset < workers.length; offset++) {
-      var candidate = workers[(idx + offset) % workers.length];
-      if (candidate.status === 'alive') return candidate;
+  /** Mengurutkan node berdasarkan chord_id numerik menaik agar cincin sesuai urutan hash Chord. */
+  function sortWorkersByChord(workers) {
+    return (workers || []).slice().sort(function (a, b) {
+      return (Number(a.chord_id) >>> 0) - (Number(b.chord_id) >>> 0);
+    });
+  }
+
+  /** Mencari successor hidup berikutnya di cincin Chord yang sudah terurut sebagai pemegang backup replika (R=2). */
+  function findBackupSuccessor(sortedWorkers, workerId) {
+    var idx = sortedWorkers.findIndex(function (w) { return w.worker_id === workerId; });
+    if (idx === -1 || sortedWorkers.length < 2) return null;
+    for (var offset = 1; offset < sortedWorkers.length; offset++) {
+      var candidate = sortedWorkers[(idx + offset) % sortedWorkers.length];
+      if (candidate.status !== 'WORKER_STATUS_DEAD') return candidate;
     }
     return null;
   }
 
-  /**
-   * Memperbarui teks inspektor cincin Chord saat user mengklik salah satu node di diagram SVG.
-   * @param {Array<Object>} workers - Daftar node.
-   */
-  function updateRingInspector(workers) {
+  /** Memperbarui teks inspektor cincin Chord saat user memilih salah satu node pada diagram SVG. */
+  function updateRingInspector(sortedWorkers) {
     var box = $('ring-node-inspector');
     if (!ui.selectedRingNodeId) {
       box.textContent = 'Klik salah satu node pada cincin untuk melihat successor backup replika (R=2).';
       return;
     }
-    var primary = workers.find(function (w) { return w.id === ui.selectedRingNodeId; });
+    var primary = sortedWorkers.find(function (w) { return w.worker_id === ui.selectedRingNodeId; });
     if (!primary) {
-      box.textContent = 'Node tidak ditemukan.';
+      box.textContent = 'Node tidak ditemukan pada ring.';
       return;
     }
-    var backup = findBackupSuccessor(workers, primary.id);
+    var backup = findBackupSuccessor(sortedWorkers, primary.worker_id);
     box.innerHTML =
-      '<strong>Primary:</strong> <code class="mono">' + esc(primary.id) + ' (' + esc(primary.chord_id || '—') + ')</code> · ' +
-      '<strong>Backup R=2:</strong> <code class="mono">' + esc(backup ? backup.id + ' (' + (backup.chord_id || '—') + ')' : 'tidak tersedia') + '</code>';
+      '<strong>Primary:</strong> <code class="mono">' + esc(primary.worker_id) + ' (' + esc(formatChordHex(primary.chord_id)) + ')</code> · ' +
+      '<strong>Backup R=2:</strong> <code class="mono">' + esc(backup ? backup.worker_id + ' (' + formatChordHex(backup.chord_id) + ')' : 'tidak tersedia') + '</code>';
   }
 
-  /**
-   * Menggambar diagram SVG cincin Chord DHT 32-bit beserta posisi setiap node worker
-   * dan panah garis putus-putus Primary -> Backup (R=2) jika ada node yang dipilih.
-   * @param {Array<Object>} workers - Daftar node worker dari snapshot cluster.
-   */
+  /** Menggambar diagram SVG cincin Chord DHT 32-bit beserta garis Primary -> Backup (R=2). */
   function renderChordRing(workers) {
     var svg = $('chord-ring-svg');
+    var sorted = sortWorkersByChord(workers);
     var cx = 150;
     var cy = 150;
     var r = 104;
-    var count = workers.length || 1;
+    var count = sorted.length || 1;
 
     var coords = {};
-    workers.forEach(function (w, idx) {
+    sorted.forEach(function (w, idx) {
       var angle = (Math.PI * 2 * idx) / count - Math.PI / 2;
-      coords[w.id] = {
+      coords[w.worker_id] = {
         nx: cx + r * Math.cos(angle),
         ny: cy + r * Math.sin(angle),
         lx: cx + (r + 24) * Math.cos(angle),
@@ -733,74 +755,99 @@
       '<text x="' + cx + '" y="' + (cy + 12) + '" text-anchor="middle" fill="#f4f4f5" font-family="monospace" font-size="12" font-weight="600">R = 2 Replica</text>'
     ];
 
-    // Gambar garis hubungan Primary -> Backup jika ada node yang dipilih
+    if (sorted.length === 0) {
+      parts.push('<text x="' + cx + '" y="' + (cy + 36) + '" text-anchor="middle" fill="#71717a" font-family="monospace" font-size="11">0 node terdaftar</text>');
+      svg.innerHTML = parts.join('');
+      $('ring-node-inspector').textContent = 'Belum ada worker terdaftar atau Master sedang tidak terjangkau.';
+      return;
+    }
+
     if (ui.selectedRingNodeId && coords[ui.selectedRingNodeId]) {
-      var backup = findBackupSuccessor(workers, ui.selectedRingNodeId);
-      if (backup && coords[backup.id]) {
+      var backup = findBackupSuccessor(sorted, ui.selectedRingNodeId);
+      if (backup && coords[backup.worker_id]) {
         var p1 = coords[ui.selectedRingNodeId];
-        var p2 = coords[backup.id];
+        var p2 = coords[backup.worker_id];
         parts.push(
           '<line x1="' + p1.nx.toFixed(1) + '" y1="' + p1.ny.toFixed(1) + '" x2="' + p2.nx.toFixed(1) + '" y2="' + p2.ny.toFixed(1) + '" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3"/>'
         );
       }
     }
 
-    workers.forEach(function (w) {
-      var c = coords[w.id];
-      var isSelected = w.id === ui.selectedRingNodeId;
-      var fill = w.status !== 'alive' ? '#ef4444' : (w.is_master || w.is_acting_master ? '#10b981' : '#0ea5e9');
-      var ringStroke = isSelected ? '#f59e0b' : (w.is_master || w.is_acting_master ? '#6ee7b7' : '#0b0d10');
-      var roleTag = w.is_master ? ' (M)' : (w.is_acting_master ? ' (AM)' : '');
+    sorted.forEach(function (w) {
+      var c = coords[w.worker_id];
+      var isDead = w.status === 'WORKER_STATUS_DEAD';
+      var isMasterRole = w.role === 'NODE_ROLE_MASTER' || w.role === 'NODE_ROLE_ACTING_MASTER';
+      var isSelected = w.worker_id === ui.selectedRingNodeId;
+      var fill = isDead ? '#ef4444' : (isMasterRole ? '#10b981' : '#0ea5e9');
+      var ringStroke = isSelected ? '#f59e0b' : (isMasterRole ? '#6ee7b7' : '#0b0d10');
+      var roleTag = w.role === 'NODE_ROLE_MASTER' ? ' (M)' : (w.role === 'NODE_ROLE_ACTING_MASTER' ? ' (AM)' : '');
 
       parts.push(
-        '<g class="ring-node-hit" data-ring-node="' + esc(w.id) + '" tabindex="0" role="button" aria-label="Inspeksi node ' + esc(w.id) + '">' +
+        '<g class="ring-node-hit" data-ring-node="' + esc(w.worker_id) + '" tabindex="0" role="button" aria-label="Inspeksi node ' + esc(w.worker_id) + '">' +
         '<circle cx="' + c.nx.toFixed(1) + '" cy="' + c.ny.toFixed(1) + '" r="' + (isSelected ? 13 : 11) + '" fill="' + fill + '" stroke="' + ringStroke + '" stroke-width="2.5"/>' +
-        '<text x="' + c.lx.toFixed(1) + '" y="' + (c.ly + 4).toFixed(1) + '" text-anchor="middle" fill="#e4e4e7" font-family="monospace" font-size="11">' + esc(w.id + roleTag) + '</text>' +
+        '<text x="' + c.lx.toFixed(1) + '" y="' + (c.ly + 4).toFixed(1) + '" text-anchor="middle" fill="#e4e4e7" font-family="monospace" font-size="11">' + esc(w.worker_id + roleTag) + '</text>' +
         '</g>'
       );
     });
 
     svg.innerHTML = parts.join('');
-    updateRingInspector(workers);
+    updateRingInspector(sorted);
+  }
+
+  /** Menerjemahkan enum status & peran proto menjadi label ringkas yang mudah dibaca. */
+  function formatWorkerRole(role) {
+    if (role === 'NODE_ROLE_MASTER') return 'Master';
+    if (role === 'NODE_ROLE_ACTING_MASTER') return 'Acting Master';
+    return 'Worker';
+  }
+
+  function formatWorkerStatus(st) {
+    if (st === 'WORKER_STATUS_ALIVE') return 'ALIVE';
+    if (st === 'WORKER_STATUS_BUSY') return 'BUSY';
+    if (st === 'WORKER_STATUS_DEAD') return 'DEAD';
+    return st || 'UNKNOWN';
   }
 
   /**
-   * Memperbarui indikator status global pada topbar, KPI Cluster, tabel worker, dan ringkasan model.
-   * @param {Object} data - Payload JSON dari GET /api/v1/cluster.
+   * Memperbarui indikator status global pada topbar, KPI Cluster, tabel worker, dan ringkasan model
+   * sesuai payload JSON GET /api/v1/cluster milik gateway.go.
    */
   function renderCluster(data) {
     ui.lastClusterData = data;
     var workers = data.workers || [];
-    var aliveWorkers = workers.filter(function (w) { return w.status === 'alive'; });
-    var master = data.master || {};
-    var model = data.active_model || {};
-    var ring = data.chord_ring || {};
-    var isElecting = master.role === 'electing' || master.election_in_progress;
+    var aliveWorkers = workers.filter(function (w) { return w.status !== 'WORKER_STATUS_DEAD'; });
+    var model = data.current_model || null;
+    var masterId = data.master_id || '—';
+    var masterRole = data.master_role || 'UNREACHABLE';
+    var isElecting = masterRole === 'ELECTING';
+    var isUnreachable = masterRole === 'UNREACHABLE';
+    var isActing = masterRole === 'NODE_ROLE_ACTING_MASTER';
 
     // Sumber kebenaran tunggal untuk status pill di header
     var dot = $('global-status-dot');
     dot.className = 'status-dot ' + (
-      master.role === 'unreachable' || aliveWorkers.length === 0
+      isUnreachable || (workers.length > 0 && aliveWorkers.length === 0)
         ? 'status-dot--err'
-        : (isElecting || aliveWorkers.length < workers.length || master.role === 'acting_master' ? 'status-dot--warn' : 'status-dot--ok')
+        : (isElecting || isActing || aliveWorkers.length < workers.length ? 'status-dot--warn' : 'status-dot--ok')
     );
 
+    var verLabel = (model && model.version) || 'no model';
     if (isElecting) {
-      $('global-status-text').textContent = aliveWorkers.length + '/' + workers.length + ' alive · Bully Election... · ' + (model.version || 'no model');
+      $('global-status-text').textContent = aliveWorkers.length + '/' + workers.length + ' alive · Bully Election... · ' + verLabel;
+    } else if (isUnreachable) {
+      $('global-status-text').textContent = 'Master unreachable · Read Path Chord aktif · ' + verLabel;
     } else {
       $('global-status-text').textContent =
         aliveWorkers.length + '/' + workers.length + ' alive · ' +
-        (master.role === 'acting_master' ? 'Acting ' : '') +
-        (master.node_id || 'none') + ' · ' + (model.version || 'no model');
+        (isActing ? 'Acting ' : '') + masterId + ' · ' + verLabel;
     }
 
-    // KPI 4 kolom
-    $('kpi-workers').textContent = aliveWorkers.length + ' / ' + workers.length;
-    $('kpi-ring').textContent = (ring.bits || 32) + '-bit · R=' + (ring.replication_factor || 2);
-    $('kpi-model').textContent = model.version || 'none';
+    $('kpi-workers').textContent = workers.length > 0 ? (aliveWorkers.length + ' / ' + workers.length) : (data.ring_size + ' ring');
+    $('kpi-ring').textContent = '32-bit (' + (data.ring_size || aliveWorkers.length) + ' node) · R=2';
+    $('kpi-model').textContent = (model && model.version) ? model.version : 'Belum ada';
     $('kpi-master').textContent = isElecting
       ? 'Bully Election...'
-      : (master.node_id || '—') + ' (' + (master.role || '—') + ')';
+      : (isUnreachable ? 'UNREACHABLE' : masterId + ' (' + formatWorkerRole(masterRole) + ')');
 
     renderChordRing(workers);
 
@@ -809,38 +856,43 @@
     $('th-sim-action').hidden = !isMock;
 
     var tbody = $('cluster-workers-body');
-    tbody.innerHTML = workers.map(function (w) {
-      var roleLabel = w.is_master ? 'Master' : (w.is_acting_master ? 'Acting Master' : 'Worker');
-      var attrs = w.attributes || {};
-      var attrHtml = Object.keys(attrs).map(function (k) {
-        return '<span class="attr-chip">' + esc(k + '=' + attrs[k]) + '</span>';
+    if (workers.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="' + (isMock ? 8 : 7) + '" class="muted">Belum ada worker terdaftar atau Master sedang tidak terjangkau.</td></tr>';
+    } else {
+      tbody.innerHTML = workers.map(function (w) {
+        var isDead = w.status === 'WORKER_STATUS_DEAD';
+        var attrs = w.attributes || {};
+        var attrHtml = Object.keys(attrs).map(function (k) {
+          return '<span class="attr-chip">' + esc(k + '=' + attrs[k]) + '</span>';
+        }).join('');
+        var statusDotCls = isDead ? 'status-dot--err' : (w.status === 'WORKER_STATUS_BUSY' ? 'status-dot--warn' : 'status-dot--ok');
+        var actionCell = isMock
+          ? '<td><button type="button" class="btn btn--secondary btn--sm" data-toggle-worker="' + esc(w.worker_id) + '">' +
+            (isDead ? 'Hidupkan' : 'Matikan') + '</button></td>'
+          : '';
+
+        return (
+          '<tr>' +
+          '<td class="mono"><strong>' + esc(w.worker_id) + '</strong><br><small class="muted">' + esc(w.grpc_addr || '—') + '</small></td>' +
+          '<td><span class="status-dot ' + statusDotCls + '" style="display:inline-block;margin-right:6px;"></span>' + esc(formatWorkerStatus(w.status)) + '</td>' +
+          '<td>' + esc(formatWorkerRole(w.role)) + '</td>' +
+          '<td class="mono muted">' + esc(formatChordHex(w.chord_id)) + '</td>' +
+          '<td><div class="attr-list">' + (attrHtml || '<span class="muted">—</span>') + '</div></td>' +
+          '<td class="num">' + (!isDead ? Number(w.rtt_ms || 0).toFixed(2) + ' ms' : '—') + '</td>' +
+          '<td class="num">' + (!isDead ? (w.clock_offset_ms >= 0 ? '+' : '') + Number(w.clock_offset_ms || 0).toFixed(2) + ' ms' : '—') + '</td>' +
+          actionCell +
+          '</tr>'
+        );
       }).join('');
-      var statusDotCls = w.status === 'alive' ? 'status-dot--ok' : 'status-dot--err';
-      var actionCell = isMock
-        ? '<td><button type="button" class="btn btn--secondary btn--sm" data-toggle-worker="' + esc(w.id) + '">' +
-          (w.status === 'alive' ? 'Matikan' : 'Hidupkan') + '</button></td>'
-        : '';
+    }
 
-      return (
-        '<tr>' +
-        '<td class="mono"><strong>' + esc(w.id) + '</strong><br><small class="muted">' + esc(w.address) + '</small></td>' +
-        '<td><span class="status-dot ' + statusDotCls + '" style="display:inline-block;margin-right:6px;"></span>' + esc(w.status) + '</td>' +
-        '<td>' + esc(roleLabel) + '</td>' +
-        '<td class="mono muted">' + esc(w.chord_id || '—') + '</td>' +
-        '<td><div class="attr-list">' + attrHtml + '</div></td>' +
-        '<td class="num">' + (w.status === 'alive' ? Number(w.rtt_ms || 0).toFixed(2) + ' ms' : '—') + '</td>' +
-        '<td class="num">' + (w.status === 'alive' ? (w.clock_offset_ms >= 0 ? '+' : '') + Number(w.clock_offset_ms || 0).toFixed(2) + ' ms' : '—') + '</td>' +
-        actionCell +
-        '</tr>'
-      );
-    }).join('');
-
-    $('cluster-model-box').innerHTML =
-      '<span><strong>model:current</strong>: <code class="mono">' + esc(model.version || '—') + '</code></span>' +
-      '<span>Seed: <code class="mono">' + esc(model.seed || '—') + '</code></span>' +
-      '<span>K: <code class="mono">' + esc(model.k_neighbors || '—') + '</code></span>' +
-      '<span>Dataset: <code class="mono">' + esc(model.num_users || 0) + ' users / ' + esc(model.num_items || 0) + ' items</code></span>' +
-      '<span>Commit: <code class="mono">' + esc(model.committed_at ? new Date(model.committed_at).toLocaleTimeString('id-ID') : '—') + '</code></span>';
+    $('cluster-model-box').innerHTML = model
+      ? ('<span><strong>model:current</strong>: <code class="mono">' + esc(model.version) + '</code></span>' +
+         '<span>Top-K: <code class="mono">' + esc(model.top_k || '—') + '</code></span>' +
+         '<span>Dataset: <code class="mono">' + esc(model.num_users || 0) + ' users / ' + esc(model.num_items || 0) + ' items</code></span>' +
+         '<span>Pairs: <code class="mono">' + esc(Number(model.pairs_compared || 0).toLocaleString('id-ID')) + '</code></span>' +
+         '<span>Max Offset: <code class="mono">' + esc(Number(data.max_clock_offset_ms || 0).toFixed(2)) + ' ms</code></span>')
+      : '<span>Belum ada model yang di-commit di Chord DHT. Jalankan job <code>train</code> terlebih dahulu.</span>';
   }
 
   /** Mengambil snapshot cluster terbaru dari Gateway atau Simulator. */
@@ -857,10 +909,7 @@
 
   /* ==================== PENGATURAN MODE & INISIALISASI ==================== */
 
-  /**
-   * Mengatur mode API ('mock' atau 'live') serta menampilkan/menyembunyikan kontrol simulasi.
-   * @param {string} mode - Target mode API.
-   */
+  /** Mengatur mode API ('mock' atau 'live') serta menampilkan/menyembunyikan kontrol simulasi. */
   function setApiMode(mode) {
     global.COCOK_API.setMode(mode);
     $('btn-mode-mock').classList.toggle('is-active', mode === 'mock');
@@ -877,14 +926,12 @@
 
   /** Mendaftarkan seluruh event listener interaksi pengguna pada DOM. */
   function bindEvents() {
-    // Tab panel utama
     ['recommend', 'train', 'cluster'].forEach(function (name) {
       $('tab-' + name).addEventListener('click', function () {
         switchPanel(name);
       });
     });
 
-    // Pengalih mode API & popover konfigurasi Gateway
     $('btn-mode-mock').addEventListener('click', function () { setApiMode('mock'); });
     $('btn-mode-live').addEventListener('click', function () { setApiMode('live'); });
 
@@ -915,7 +962,7 @@
     $('btn-test-health').addEventListener('click', async function () {
       try {
         var h = await global.COCOK_API.checkHealth();
-        $('healthz-result').textContent = 'OK: ' + (h.role || 'gateway') + ' (uptime ' + (h.uptime_seconds || 0) + 's)';
+        $('healthz-result').textContent = 'OK: status=' + (h.status || 'ok');
       } catch (err) {
         $('healthz-result').textContent = 'Gagal: ' + (err.detail || err.message || 'tidak terjangkau');
       }
@@ -962,7 +1009,6 @@
       loadRecommendations();
     });
 
-    // Delegasi klik kartu streaming untuk membuka modal detail item
     $('rec-stream-view').addEventListener('click', function (e) {
       var card = e.target.closest('.media-card');
       if (card) openItemModal(card.getAttribute('data-item-id'), card);
@@ -983,18 +1029,21 @@
       trapModalFocus(e);
     });
 
-    // Event panel Train
+    // Event panel Train (synthetic / inline / movielens)
     $('train-source').addEventListener('change', function () {
-      var isJson = $('train-source').value === 'json';
-      $('synthetic-params').hidden = isJson;
-      $('inline-json-wrap').hidden = !isJson;
+      var src = $('train-source').value;
+      var isSynthetic = src === 'synthetic';
+      $('synthetic-params').hidden = !isSynthetic;
+      $('synthetic-cluster-row').querySelector('label').hidden = !isSynthetic;
+      $('inline-json-wrap').hidden = src !== 'inline';
+      $('movielens-path-wrap').hidden = src !== 'movielens';
     });
     $('btn-fill-json-sample').addEventListener('click', function () {
       $('train-ratings-json').value = JSON.stringify([
-        { user_id: 'u-101', item_id: 'i-014', rating: 5 },
-        { user_id: 'u-101', item_id: 'i-088', rating: 5 },
-        { user_id: 'u-204', item_id: 'i-021', rating: 5 },
-        { user_id: 'u-318', item_id: 'i-031', rating: 4 }
+        { user_id: 'user-00001', item_id: 'item-00001', rating: 5, title: 'Cahaya Nusantara #1', category: 'Sci-Fi' },
+        { user_id: 'user-00001', item_id: 'item-00006', rating: 5, title: 'Gelombang Sinyal #6', category: 'Sci-Fi' },
+        { user_id: 'user-00002', item_id: 'item-00002', rating: 5, title: 'Bayangan Kota #2', category: 'Aksi' },
+        { user_id: 'user-00003', item_id: 'item-00003', rating: 4, title: 'Pelangi Lembah #3', category: 'Drama' }
       ], null, 2);
     });
     $('form-train').addEventListener('submit', handleSubmitTrain);
@@ -1048,11 +1097,20 @@
     });
   }
 
-  /** Titik masuk inisialisasi saat seluruh DOM halaman selesai dimuat. */
-  document.addEventListener('DOMContentLoaded', function () {
+  /**
+   * Titik masuk inisialisasi: mendeteksi apakah halaman disajikan oleh server Go Gateway (/healthz)
+   * untuk masuk ke mode Live API secara otomatis, atau fallback ke Simulator bila dibuka offline.
+   */
+  document.addEventListener('DOMContentLoaded', async function () {
     bindEvents();
-    setApiMode('mock');
-    loadRecommendations();
+    var isLive = await global.COCOK_API.probeLiveGateway();
+    setApiMode(isLive ? 'live' : 'mock');
+    if (!isLive) {
+      loadRecommendations();
+    } else {
+      // Pada mode Live, muat cluster terlebih dahulu (rekomendasi menunggu model di-commit atau siap)
+      switchPanel('cluster');
+    }
     ui.clusterTimer = setInterval(function () {
       if (ui.clusterPollingEnabled && !document.hidden) refreshCluster();
     }, 2000);

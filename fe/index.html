@@ -56,7 +56,7 @@
         <!-- Indikator Tunggal Status Cluster Global -->
         <div class="status-pill" id="global-status-pill" title="Ringkasan status cluster">
           <span class="status-dot status-dot--ok" id="global-status-dot"></span>
-          <span class="mono tabular" id="global-status-text">4/4 alive · Master node-1 · v3</span>
+          <span class="mono tabular" id="global-status-text">Memeriksa cluster...</span>
         </div>
 
         <!-- Pengalih Mode Simulator (Offline) vs Live API (Gateway Go) -->
@@ -132,12 +132,12 @@
           </div>
         </div>
 
-        <!-- Bilah Kontrol Query Pengguna & Preset Demo -->
+        <!-- Bilah Kontrol Query Pengguna & Preset Demo (diselaraskan dengan format user-00001 backend) -->
         <form class="control-bar" id="form-recommend" novalidate>
           <div class="control-bar__fields">
             <label class="field field--grow">
               <span class="field__label">User ID</span>
-              <input type="text" id="rec-user-id" class="input mono" value="u-101" placeholder="contoh: u-101 atau u-999" required />
+              <input type="text" id="rec-user-id" class="input mono" value="user-00001" placeholder="contoh: user-00001 atau user-baru" required />
             </label>
             <label class="field field--compact">
               <span class="field__label">Limit (1–50)</span>
@@ -147,10 +147,10 @@
 
           <div class="control-bar__presets" aria-label="Preset Pengguna Demo">
             <span class="preset-label">Preset:</span>
-            <button type="button" class="preset-chip is-selected" data-user="u-101">u-101 · Sci-Fi</button>
-            <button type="button" class="preset-chip" data-user="u-204">u-204 · Drama</button>
-            <button type="button" class="preset-chip" data-user="u-318">u-318 · Thriller</button>
-            <button type="button" class="preset-chip" data-user="u-999">u-999 · Cold-Start</button>
+            <button type="button" class="preset-chip is-selected" data-user="user-00001">user-00001 · Sci-Fi</button>
+            <button type="button" class="preset-chip" data-user="user-00002">user-00002 · Aksi</button>
+            <button type="button" class="preset-chip" data-user="user-00003">user-00003 · Drama</button>
+            <button type="button" class="preset-chip" data-user="user-baru">user-baru · Cold-Start</button>
           </div>
 
           <button type="submit" class="btn btn--primary" id="btn-fetch-rec">
@@ -191,7 +191,7 @@
         <!-- Strip Bukti FR-06 (Item Sudah Dinilai Dikeluarkan) & Riwayat Perbandingan Latensi Demo #3 -->
         <div class="rec-insights-grid">
           <div class="insight-box" id="rec-rated-box">
-            <span class="insight-box__label">Riwayat Rating (Dikecualikan FR-06)</span>
+            <span class="insight-box__label">Anchor / Item Ternilai (Dikecualikan FR-06)</span>
             <div class="insight-box__items" id="rec-rated-list">
               <span class="muted">Memuat profil pengguna...</span>
             </div>
@@ -262,7 +262,7 @@
         </div>
 
         <div class="split-grid">
-          <!-- Kolom Kiri: Form Pengiriman Job Training -->
+          <!-- Kolom Kiri: Form Pengiriman Job Training (payload tepat sesuai submitJobJSONRequest Go) -->
           <form class="surface-card form-stack" id="form-train">
             <div class="card-head">
               <h2>Submit Job Train</h2>
@@ -273,8 +273,9 @@
               <label class="field">
                 <span class="field__label">Sumber Data</span>
                 <select id="train-source" class="input">
-                  <option value="synthetic" selected>Generator Sintetis (Berkelompok)</option>
-                  <option value="json">JSON Inline (Custom Ratings)</option>
+                  <option value="synthetic" selected>Synthetic Clustered</option>
+                  <option value="inline">Inline JSON Ratings</option>
+                  <option value="movielens">MovieLens / File Lokal</option>
                 </select>
               </label>
               <label class="field">
@@ -286,43 +287,53 @@
             <div class="field-row" id="synthetic-params">
               <label class="field">
                 <span class="field__label">Jumlah User</span>
-                <input type="number" id="train-users" class="input mono tabular" value="2000" min="10" max="50000" />
+                <input type="number" id="train-users" class="input mono tabular" value="300" min="10" max="50000" />
               </label>
               <label class="field">
                 <span class="field__label">Jumlah Item</span>
-                <input type="number" id="train-items" class="input mono tabular" value="500" min="5" max="10000" />
+                <input type="number" id="train-items" class="input mono tabular" value="150" min="5" max="10000" />
+              </label>
+            </div>
+
+            <div class="field-row" id="synthetic-cluster-row">
+              <label class="field">
+                <span class="field__label">Jumlah Klaster Selera</span>
+                <input type="number" id="train-clusters" class="input mono tabular" value="5" min="1" max="20" />
+              </label>
+              <label class="field">
+                <span class="field__label">Top-K Tetangga (1–200)</span>
+                <input type="number" id="train-k" class="input mono tabular" value="15" min="1" max="200" required />
               </label>
             </div>
 
             <div class="field" id="inline-json-wrap" hidden>
               <div class="field-inline-head">
-                <label class="field__label" for="train-ratings-json">Ratings JSON Inline (array of {user_id, item_id, rating})</label>
+                <label class="field__label" for="train-ratings-json">Inline Ratings JSON ({user_id, item_id, rating, title, category})</label>
                 <button type="button" class="btn btn--secondary btn--sm" id="btn-fill-json-sample">Isi Contoh JSON</button>
               </div>
-              <textarea id="train-ratings-json" class="input mono textarea" rows="4" placeholder='[{"user_id":"u-101","item_id":"i-014","rating":5}]'></textarea>
+              <textarea id="train-ratings-json" class="input mono textarea" rows="4" placeholder='[{"user_id":"user-00001","item_id":"item-00001","rating":5,"title":"Cahaya Nusantara #1","category":"Sci-Fi"}]'></textarea>
             </div>
+
+            <label class="field" id="movielens-path-wrap" hidden>
+              <span class="field__label">Path Dataset Server (ratings.dat / CSV)</span>
+              <input type="text" id="train-dataset-path" class="input mono" placeholder="contoh: C:\data\ml-1m\ratings.dat" />
+            </label>
 
             <div class="field-row">
               <label class="field">
-                <span class="field__label">Top-K Tetangga</span>
-                <input type="number" id="train-k" class="input mono tabular" value="20" min="1" max="100" required />
+                <span class="field__label">Max Worker (0 = semua)</span>
+                <input type="number" id="train-max-workers" class="input mono tabular" value="0" min="0" max="16" required />
               </label>
               <label class="field">
-                <span class="field__label">Max Worker (P)</span>
-                <input type="number" id="train-max-workers" class="input mono tabular" value="4" min="1" max="8" required />
+                <span class="field__label">Throttle Ring Demo (ms)</span>
+                <input type="number" id="train-throttle" class="input mono tabular" value="0" min="0" max="3000" step="50" />
               </label>
             </div>
 
-            <div class="field-row">
-              <label class="field">
-                <span class="field__label">Requirements Atribut</span>
-                <input type="text" id="train-requirements" class="input mono" placeholder="memory_gb>=8, os=linux" />
-              </label>
-              <label class="field">
-                <span class="field__label">Throttle Demo (ms/step)</span>
-                <input type="number" id="train-throttle" class="input mono tabular" value="450" min="0" max="3000" step="50" />
-              </label>
-            </div>
+            <label class="field">
+              <span class="field__label">Requirements Atribut (pisahkan koma)</span>
+              <input type="text" id="train-requirements" class="input mono" placeholder="contoh: memory_gb>=8, os=linux" />
+            </label>
 
             <!-- Kontrol Injeksi Kegagalan (Khusus Mode Simulator) -->
             <fieldset class="sim-box" id="train-sim-faults">
@@ -364,7 +375,7 @@
                 <div><span class="muted">Attempt</span> <strong class="mono tabular" id="job-attempt-val">—</strong></div>
                 <div><span class="muted">ETag / Modified</span> <strong class="mono" id="job-etag-val">—</strong></div>
                 <div><span class="muted">304 Hits</span> <strong class="mono tabular" id="job-304-val">0</strong></div>
-                <div><span class="muted">Kemajuan</span> <strong class="mono tabular" id="job-pct-val">0%</strong></div>
+                <div><span class="muted">World Size (P)</span> <strong class="mono tabular" id="job-pct-val">—</strong></div>
               </div>
 
               <!-- Stepper 3 Fase Pelatihan Terdistribusi -->
@@ -394,17 +405,17 @@
 
               <!-- Daftar Progres Per Rank MPI -->
               <div class="ranks-list" id="job-ranks-list">
-                <p class="empty-hint">Submit job training untuk melihat progres paralel per rank worker.</p>
+                <p class="empty-hint">Submit job training untuk melihat eksekusi paralel per rank worker.</p>
               </div>
 
-              <!-- Ringkasan Penghitung Reduce(Sum) & Status 2PC -->
+              <!-- Ringkasan Penghitung Reduce(Sum) & Status 2PC (diselaraskan dengan JobResultJSON Go) -->
               <div class="metrics-strip" id="job-result-strip" hidden>
                 <div class="metric-cell">
                   <span class="muted">Model / 2PC</span>
                   <strong class="mono" id="res-model-ver">—</strong>
                 </div>
                 <div class="metric-cell">
-                  <span class="muted">Durasi</span>
+                  <span class="muted">Durasi (A / B)</span>
                   <strong class="mono tabular" id="res-duration">—</strong>
                 </div>
                 <div class="metric-cell">
@@ -412,12 +423,12 @@
                   <strong class="mono tabular" id="res-pairs">—</strong>
                 </div>
                 <div class="metric-cell">
-                  <span class="muted">Total Ratings</span>
-                  <strong class="mono tabular" id="res-ratings">—</strong>
+                  <span class="muted">Co-Rated Pairs</span>
+                  <strong class="mono tabular" id="res-coraters">—</strong>
                 </div>
                 <div class="metric-cell">
-                  <span class="muted">Taste Hit Rate</span>
-                  <strong class="mono tabular" id="res-hitrate">—</strong>
+                  <span class="muted">Total Ratings</span>
+                  <strong class="mono tabular" id="res-ratings">—</strong>
                 </div>
               </div>
 
@@ -471,7 +482,7 @@
         <div class="kpi-grid">
           <div class="kpi-card">
             <span class="kpi-card__label">Worker Hidup</span>
-            <strong class="kpi-card__value mono tabular" id="kpi-workers">4 / 4</strong>
+            <strong class="kpi-card__value mono tabular" id="kpi-workers">0 / 0</strong>
           </div>
           <div class="kpi-card">
             <span class="kpi-card__label">Chord Ring</span>
@@ -479,11 +490,11 @@
           </div>
           <div class="kpi-card">
             <span class="kpi-card__label">Model Aktif</span>
-            <strong class="kpi-card__value mono tabular" id="kpi-model">v3</strong>
+            <strong class="kpi-card__value mono tabular" id="kpi-model">Belum ada</strong>
           </div>
           <div class="kpi-card">
             <span class="kpi-card__label">Koordinator Saat Ini</span>
-            <strong class="kpi-card__value mono" id="kpi-master">node-1 (master)</strong>
+            <strong class="kpi-card__value mono" id="kpi-master">—</strong>
           </div>
         </div>
 
@@ -523,7 +534,7 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Node ID</th>
+                    <th>Worker ID</th>
                     <th>Status</th>
                     <th>Peran</th>
                     <th>Chord ID</th>
@@ -549,7 +560,7 @@
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-item-title">
       <div class="modal__head">
         <div>
-          <span class="tag mono" id="modal-item-id">i-000</span>
+          <span class="tag mono" id="modal-item-id">item-00000</span>
           <h2 id="modal-item-title">Detail Item</h2>
         </div>
         <button type="button" class="icon-btn" id="btn-close-modal" aria-label="Tutup modal">

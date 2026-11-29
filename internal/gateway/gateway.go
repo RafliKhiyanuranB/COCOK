@@ -20,12 +20,12 @@ import (
 	"time"
 
 	cocokv1 "github.com/cocok/cocok/gen/cocok/v1"
+	"github.com/cocok/cocok/fe"
 	"github.com/cocok/cocok/internal/cache"
 	"github.com/cocok/cocok/internal/chord"
 	"github.com/cocok/cocok/internal/job"
 	"github.com/cocok/cocok/internal/rpc"
 	cocoksync "github.com/cocok/cocok/internal/sync"
-	"github.com/cocok/cocok/internal/web"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -212,7 +212,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/jobs/{job_id}", s.handleDeleteJob)
 	s.mux.HandleFunc("GET /api/v1/users/{user_id}/recommendations", s.handleRecommendations)
 	s.mux.HandleFunc("GET /api/v1/cluster", s.handleCluster)
-	s.mux.Handle("/", web.Handler())
+	s.mux.Handle("/", fe.Handler())
 }
 
 func (s *Server) dialAddr(ctx context.Context, addr string) (*grpc.ClientConn, error) {
