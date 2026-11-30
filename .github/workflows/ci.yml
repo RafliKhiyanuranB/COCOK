@@ -1,0 +1,76 @@
+name: COCOK CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  test-and-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Install buf and protobuf plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+          go install github.com/bufbuild/buf/cmd/buf@latest
+          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+
+      - name: Verify protobuf lint and zero-diff codegen
+        run: |
+          buf lint
+          buf generate
+          git diff --exit-code gen/
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run unit and E2E tests with race detector
+        run: CGO_ENABLED=1 go test -race -v ./...
+
+      - name: Vulnerability check (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+      - name: Build host binary and verify standalone execution from empty dir
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/cocok-bin ./cmd/cocok
+          TMPDIR=$(mktemp -d)
+          (cd "$TMPDIR" && /tmp/cocok-bin bench -users 500 -items 200 -requests 50)
+
+  cross-build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - name: Cross-compile static binary (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          ext=""
+          if [ "${{ matrix.goos }}" = "windows" ]; then ext=".exe"; fi
+          go build -o "cocok-${{ matrix.goos }}-${{ matrix.goarch }}${ext}" ./cmd/cocok

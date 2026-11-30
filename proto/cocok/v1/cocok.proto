@@ -1,0 +1,459 @@
+syntax = "proto3";
+
+package cocok.v1;
+
+option go_package = "github.com/cocok/cocok/gen/cocok/v1;cocokv1";
+
+enum JobState {
+  JOB_STATE_UNSPECIFIED = 0;
+  JOB_STATE_PENDING = 1;
+  JOB_STATE_RUNNING = 2;
+  JOB_STATE_SUCCEEDED = 3;
+  JOB_STATE_FAILED = 4;
+  JOB_STATE_CANCELLED = 5;
+}
+
+enum WorkerStatus {
+  WORKER_STATUS_UNSPECIFIED = 0;
+  WORKER_STATUS_ALIVE = 1;
+  WORKER_STATUS_DEAD = 2;
+  WORKER_STATUS_BUSY = 3;
+}
+
+enum NodeRole {
+  NODE_ROLE_UNSPECIFIED = 0;
+  NODE_ROLE_MASTER = 1;
+  NODE_ROLE_ACTING_MASTER = 2;
+  NODE_ROLE_WORKER = 3;
+}
+
+message RatingRecord {
+  string user_id = 1;
+  string item_id = 2;
+  double rating = 3;
+  string title = 4;
+  string category = 5;
+}
+
+message WorkerInfo {
+  string worker_id = 1;
+  uint32 chord_id = 2;
+  string grpc_addr = 3;
+  WorkerStatus status = 4;
+  NodeRole role = 5;
+  map<string, string> attributes = 6;
+  double rtt_ms = 7;
+  double clock_offset_ms = 8;
+  int64 last_heartbeat_unix_ns = 9;
+  int32 active_tasks = 10;
+}
+
+message TrainParams {
+  string source = 1; // "synthetic", "inline", "movielens"
+  int64 seed = 2;
+  int32 num_users = 3;
+  int32 num_items = 4;
+  int32 top_k = 5;
+  int32 max_workers = 6;
+  repeated string requirements = 7;
+  int32 throttle_ms = 8;
+  repeated RatingRecord inline_ratings = 9;
+  int32 num_clusters = 10;
+  string dataset_path = 11;
+}
+
+message JobResult {
+  string model_version = 1;
+  int64 pairs_compared = 2;
+  int64 co_rated_pairs = 3;
+  int64 total_ratings = 4;
+  int32 num_workers = 5;
+  int64 duration_ms = 6;
+  bool committed = 7;
+  string abort_reason = 8;
+  int64 phase_a_ms = 9;
+  int64 phase_b_ms = 10;
+}
+
+message JobRecord {
+  string job_id = 1;
+  string job_type = 2;
+  JobState state = 3;
+  int32 attempt = 4;
+  int32 world_size = 5;
+  TrainParams params = 6;
+  JobResult result = 7;
+  string error_message = 8;
+  int64 created_at_unix_ns = 9;
+  int64 updated_at_unix_ns = 10;
+  int64 completed_at_unix_ns = 11;
+}
+
+message ModelSummary {
+  string version = 1;
+  int64 committed_at_unix_ns = 2;
+  int64 total_ratings = 3;
+  int32 num_users = 4;
+  int32 num_items = 5;
+  int32 top_k = 6;
+  int32 num_workers = 7;
+  int64 pairs_compared = 8;
+}
+
+// ---------------- MasterService ----------------
+
+service MasterService {
+  rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse);
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  rpc SubmitJob(SubmitJobRequest) returns (SubmitJobResponse);
+  rpc GetJob(GetJobRequest) returns (GetJobResponse);
+  rpc DeleteJob(DeleteJobRequest) returns (DeleteJobResponse);
+  rpc GetCluster(GetClusterRequest) returns (GetClusterResponse);
+  rpc ReportTaskResult(ReportTaskResultRequest) returns (ReportTaskResultResponse);
+}
+
+message RegisterWorkerRequest {
+  string worker_id = 1;
+  uint32 chord_id = 2;
+  string grpc_addr = 3;
+  map<string, string> attributes = 4;
+}
+
+message RegisterWorkerResponse {
+  bool accepted = 1;
+  string master_id = 2;
+  string master_addr = 3;
+  repeated WorkerInfo peers = 4;
+  int64 server_time_unix_ns = 5;
+  int64 max_clock_offset_ms = 6;
+}
+
+message HeartbeatRequest {
+  string worker_id = 1;
+  int64 worker_send_unix_ns = 2;
+  WorkerStatus status = 3;
+  int32 active_tasks = 4;
+  string grpc_addr = 5;
+  uint32 chord_id = 6;
+  map<string, string> attributes = 7;
+  double last_rtt_ms = 8;
+  double last_offset_ms = 9;
+}
+
+message HeartbeatResponse {
+  int64 worker_send_unix_ns = 1;
+  int64 master_recv_unix_ns = 2;
+  int64 master_send_unix_ns = 3;
+  string master_id = 4;
+  string master_addr = 5;
+  repeated WorkerInfo peers = 6;
+  double measured_rtt_ms = 7;
+  double measured_offset_ms = 8;
+  int64 max_observed_offset_ms = 9;
+}
+
+message SubmitJobRequest {
+  string job_type = 1;
+  TrainParams params = 2;
+}
+
+message SubmitJobResponse {
+  JobRecord job = 1;
+}
+
+message GetJobRequest {
+  string job_id = 1;
+}
+
+message GetJobResponse {
+  JobRecord job = 1;
+  bool found = 2;
+}
+
+message DeleteJobRequest {
+  string job_id = 1;
+}
+
+message DeleteJobResponse {
+  bool deleted = 1;
+  bool cancelled = 2;
+  JobState final_state = 3;
+}
+
+message GetClusterRequest {}
+
+message GetClusterResponse {
+  string master_id = 1;
+  string master_addr = 2;
+  NodeRole master_role = 3;
+  repeated WorkerInfo workers = 4;
+  int32 ring_size = 5;
+  ModelSummary current_model = 6;
+  int64 max_clock_offset_ms = 7;
+}
+
+message ReportTaskResultRequest {
+  string job_id = 1;
+  int32 attempt = 2;
+  int32 rank = 3;
+  string worker_id = 4;
+  bool success = 5;
+  string error_message = 6;
+  JobResult result = 7;
+}
+
+message ReportTaskResultResponse {
+  bool acknowledged = 1;
+}
+
+// ---------------- WorkerService ----------------
+
+service WorkerService {
+  rpc StartTask(StartTaskRequest) returns (StartTaskResponse);
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse);
+  rpc MPISend(MPISendRequest) returns (MPISendResponse);
+  rpc BullyElection(BullyElectionRequest) returns (BullyElectionResponse);
+  rpc BullyCoordinator(BullyCoordinatorRequest) returns (BullyCoordinatorResponse);
+  rpc Ping(PingRequest) returns (PingResponse);
+}
+
+message PeerRank {
+  int32 rank = 1;
+  string worker_id = 2;
+  string grpc_addr = 3;
+}
+
+message StartTaskRequest {
+  string job_id = 1;
+  int32 attempt = 2;
+  int32 rank = 3;
+  int32 world_size = 4;
+  repeated PeerRank peers = 5;
+  TrainParams params = 6;
+  string model_version = 7;
+  string master_addr = 8;
+}
+
+message StartTaskResponse {
+  bool started = 1;
+}
+
+message CancelTaskRequest {
+  string job_id = 1;
+  int32 attempt = 2;
+}
+
+message CancelTaskResponse {
+  bool cancelled = 1;
+}
+
+message MPISendRequest {
+  string job_id = 1;
+  int32 attempt = 2;
+  int32 src_rank = 3;
+  int32 dst_rank = 4;
+  int32 tag = 5;
+  uint64 seq = 6;
+  bytes payload = 7;
+  uint32 crc32c = 8;
+}
+
+message MPISendResponse {
+  bool delivered = 1;
+}
+
+message BullyElectionRequest {
+  string candidate_id = 1;
+  string candidate_addr = 2;
+  int64 term = 3;
+}
+
+message BullyElectionResponse {
+  bool ok = 1;
+  string responder_id = 2;
+}
+
+message BullyCoordinatorRequest {
+  string leader_id = 1;
+  string leader_addr = 2;
+  int64 term = 3;
+  repeated WorkerInfo peers = 4;
+}
+
+message BullyCoordinatorResponse {
+  bool acknowledged = 1;
+}
+
+message PingRequest {
+  string from_id = 1;
+}
+
+message PingResponse {
+  string worker_id = 1;
+  int64 server_time_unix_ns = 2;
+  int64 worker_recv_unix_ns = 3;
+  int64 worker_send_unix_ns = 4;
+}
+
+// ---------------- ChordService ----------------
+
+service ChordService {
+  rpc FindSuccessor(FindSuccessorRequest) returns (FindSuccessorResponse);
+  rpc GetPredecessor(GetPredecessorRequest) returns (GetPredecessorResponse);
+  rpc GetSuccessorList(GetSuccessorListRequest) returns (GetSuccessorListResponse);
+  rpc Notify(NotifyRequest) returns (NotifyResponse);
+  rpc GetKey(GetKeyRequest) returns (GetKeyResponse);
+  rpc GetBlocks(GetBlocksRequest) returns (GetBlocksResponse);
+  rpc PutKey(PutKeyRequest) returns (PutKeyResponse);
+  rpc ReplicateKey(ReplicateKeyRequest) returns (ReplicateKeyResponse);
+  rpc DeleteKey(DeleteKeyRequest) returns (DeleteKeyResponse);
+  rpc CheckVersion(CheckVersionRequest) returns (CheckVersionResponse);
+  rpc TransferKeys(TransferKeysRequest) returns (TransferKeysResponse);
+  rpc InvalidateLease(InvalidateLeaseRequest) returns (InvalidateLeaseResponse);
+}
+
+message ChordNodeRef {
+  uint32 id = 1;
+  string addr = 2;
+  string worker_id = 3;
+}
+
+message FindSuccessorRequest {
+  uint32 target_id = 1;
+}
+
+message FindSuccessorResponse {
+  ChordNodeRef successor = 1;
+  int32 hops = 2;
+}
+
+message GetPredecessorRequest {}
+
+message GetPredecessorResponse {
+  ChordNodeRef predecessor = 1;
+  bool has_predecessor = 2;
+}
+
+message GetSuccessorListRequest {}
+
+message GetSuccessorListResponse {
+  repeated ChordNodeRef successors = 1;
+}
+
+message NotifyRequest {
+  ChordNodeRef candidate = 1;
+}
+
+message NotifyResponse {
+  bool accepted = 1;
+}
+
+message KeyEntry {
+  string key = 1;
+  bytes value = 2;
+  uint64 version = 3;
+  uint32 crc32c = 4;
+}
+
+message GetKeyRequest {
+  string key = 1;
+  string client_id = 2;
+  string client_callback_addr = 3;
+  bool want_lease = 4;
+}
+
+message GetKeyResponse {
+  bool found = 1;
+  bytes value = 2;
+  uint64 version = 3;
+  uint32 crc32c = 4;
+  int64 lease_ttl_ms = 5;
+  int64 server_time_unix_ns = 6;
+}
+
+message GetBlocksRequest {
+  repeated string keys = 1;
+  string client_id = 2;
+  string client_callback_addr = 3;
+  bool want_lease = 4;
+}
+
+message BlockResult {
+  string key = 1;
+  bool found = 2;
+  bytes value = 3;
+  uint64 version = 4;
+  uint32 crc32c = 5;
+  int64 lease_ttl_ms = 6;
+}
+
+message GetBlocksResponse {
+  repeated BlockResult blocks = 1;
+  int64 server_time_unix_ns = 2;
+}
+
+message PutKeyRequest {
+  string key = 1;
+  bytes value = 2;
+  uint64 version = 3;
+  uint32 crc32c = 4;
+  bool replicate = 5;
+}
+
+message PutKeyResponse {
+  bool ok = 1;
+  uint64 version = 2;
+}
+
+message ReplicateKeyRequest {
+  string key = 1;
+  bytes value = 2;
+  uint64 version = 3;
+  uint32 crc32c = 4;
+}
+
+message ReplicateKeyResponse {
+  bool ok = 1;
+}
+
+message DeleteKeyRequest {
+  string key = 1;
+  bool replicate = 2;
+}
+
+message DeleteKeyResponse {
+  bool ok = 1;
+}
+
+message CheckVersionRequest {
+  string key = 1;
+  uint64 known_version = 2;
+  string client_id = 3;
+  string client_callback_addr = 4;
+}
+
+message CheckVersionResponse {
+  bool found = 1;
+  bool valid = 2;
+  uint64 current_version = 3;
+  int64 lease_ttl_ms = 4;
+}
+
+message TransferKeysRequest {
+  uint32 start_id = 1;
+  uint32 end_id = 2;
+  bool inclusive_end = 3;
+}
+
+message TransferKeysResponse {
+  repeated KeyEntry entries = 1;
+}
+
+message InvalidateLeaseRequest {
+  string key = 1;
+  uint64 new_version = 2;
+}
+
+message InvalidateLeaseResponse {
+  bool acknowledged = 1;
+}
