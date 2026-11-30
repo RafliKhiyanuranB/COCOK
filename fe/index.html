@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>COCOK — Distributed Recommendation Engine</title>
+  <!-- Stylesheet lokal tanpa CDN agar berjalan di LAN offline dan siap go:embed -->
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Bilah Kontrol Atas: Brand, Tab Navigasi 3 Panel, Status Cluster, & Switcher Mode API -->
+    <header class="topbar">
+      <div class="topbar__left">
+        <a href="#recommend" class="brand" aria-label="Beranda COCOK">
+          <!-- Ikon cincin Chord DHT inline SVG -->
+          <svg class="brand__mark" width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <circle cx="14" cy="14" r="10.5" stroke="currentColor" stroke-width="1.75" stroke-dasharray="4 3" opacity="0.55" />
+            <circle cx="14" cy="3.5" r="2.2" fill="#10b981" />
+            <circle cx="24.5" cy="14" r="2.2" fill="#0ea5e9" />
+            <circle cx="14" cy="24.5" r="2.2" fill="#f59e0b" />
+            <circle cx="3.5" cy="14" r="2.2" fill="#e4e4e7" />
+            <circle cx="14" cy="14" r="3.4" stroke="#10b981" stroke-width="1.75" />
+          </svg>
+          <span class="brand__text">
+            <span class="brand__name">COCOK</span>
+            <span class="brand__sub">Distributed Recommendation Engine</span>
+          </span>
+        </a>
+
+        <!-- Navigasi Utama 3 Panel sesuai PRD Bagian 9 -->
+        <nav class="nav-tabs" role="tablist" aria-label="Panel Utama">
+          <button type="button" class="nav-tab is-active" role="tab" id="tab-recommend" aria-selected="true" aria-controls="panel-recommend" data-panel="recommend">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            </svg>
+            <span>Recommend</span>
+          </button>
+          <button type="button" class="nav-tab" role="tab" id="tab-train" aria-selected="false" aria-controls="panel-train" data-panel="train">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+            </svg>
+            <span>Train</span>
+          </button>
+          <button type="button" class="nav-tab" role="tab" id="tab-cluster" aria-selected="false" aria-controls="panel-cluster" data-panel="cluster">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+              <circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/>
+              <path d="M10.5 7.2 6.5 15.6M13.5 7.2l4 8.4M7.5 18h9"/>
+            </svg>
+            <span>Cluster</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="topbar__right">
+        <!-- Indikator Tunggal Status Cluster Global -->
+        <div class="status-pill" id="global-status-pill" title="Ringkasan status cluster">
+          <span class="status-dot status-dot--ok" id="global-status-dot"></span>
+          <span class="mono tabular" id="global-status-text">4/4 alive · Master node-1 · v3</span>
+        </div>
+
+        <!-- Pengalih Mode Simulator (Offline) vs Live API (Gateway Go) -->
+        <div class="mode-switch" role="group" aria-label="Sumber API">
+          <button type="button" class="mode-btn is-active" id="btn-mode-mock" data-mode="mock">Simulator</button>
+          <button type="button" class="mode-btn" id="btn-mode-live" data-mode="live">Live API</button>
+        </div>
+
+        <button type="button" class="icon-btn" id="btn-toggle-settings" aria-expanded="false" aria-controls="gateway-popover" title="Pengaturan Endpoint Gateway">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Popover Pengaturan Base URL Gateway Go -->
+      <div class="popover" id="gateway-popover" hidden>
+        <div class="popover__head">
+          <strong>Konfigurasi Gateway</strong>
+          <button type="button" class="icon-btn icon-btn--sm" id="btn-close-settings" aria-label="Tutup pengaturan">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <label class="field">
+          <span class="field__label">Base URL Gateway (kosong = origin saat ini)</span>
+          <input type="url" id="input-base-url" class="input mono" placeholder="http://192.168.1.10:8080" />
+        </label>
+        <div class="popover__actions">
+          <button type="button" class="btn btn--secondary btn--sm" id="btn-test-health">Cek /healthz</button>
+          <button type="button" class="btn btn--primary btn--sm" id="btn-save-base-url">Simpan</button>
+        </div>
+        <p class="popover__hint" id="healthz-result">Mode Simulator aktif — tidak butuh server Go.</p>
+      </div>
+    </header>
+
+    <!-- Banner Error Global Standar RFC 9457 (application/problem+json) -->
+    <div class="alert-banner" id="error-banner" role="alert" hidden>
+      <div class="alert-banner__body">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <div>
+          <strong id="error-title">Terjadi Kesalahan</strong>
+          <span id="error-detail">Detail error</span>
+          <code class="mono" id="error-meta"></code>
+        </div>
+      </div>
+      <button type="button" class="icon-btn icon-btn--sm" id="btn-dismiss-error" aria-label="Tutup pesan error">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <main class="main-content">
+      <!-- ==================== PANEL 1: RECOMMEND ==================== -->
+      <section id="panel-recommend" class="panel" role="tabpanel" aria-labelledby="tab-recommend">
+        <div class="panel-header">
+          <div>
+            <h1>Rekomendasi Item</h1>
+            <p class="panel-subtitle">Jalur baca online berlatensi rendah melalui L1 Edge Cache, L2 Block Lease, dan Chord DHT.</p>
+          </div>
+          <div class="panel-actions">
+            <div class="segmented" role="group" aria-label="Tampilan Rekomendasi">
+              <button type="button" class="segmented__btn is-active" id="btn-view-stream" data-view="stream">Streaming</button>
+              <button type="button" class="segmented__btn" id="btn-view-table" data-view="table">Tabel &amp; Skor</button>
+            </div>
+            <button type="button" class="btn btn--secondary" id="btn-evict-edge" title="Bersihkan L1 Edge Cache di simulator untuk menguji hit ke L2 Lease">
+              Evict L1 Edge
+            </button>
+            <button type="button" class="btn btn--secondary" id="btn-evict-all" title="Kosongkan L1 Edge dan L2 Lease untuk menguji lookup ke Chord DHT">
+              Reset Cache (Chord)
+            </button>
+          </div>
+        </div>
+
+        <!-- Bilah Kontrol Query Pengguna & Preset Demo -->
+        <form class="control-bar" id="form-recommend" novalidate>
+          <div class="control-bar__fields">
+            <label class="field field--grow">
+              <span class="field__label">User ID</span>
+              <input type="text" id="rec-user-id" class="input mono" value="u-101" placeholder="contoh: u-101 atau u-999" required />
+            </label>
+            <label class="field field--compact">
+              <span class="field__label">Limit (1–50)</span>
+              <input type="number" id="rec-limit" class="input mono tabular" min="1" max="50" value="10" required />
+            </label>
+          </div>
+
+          <div class="control-bar__presets" aria-label="Preset Pengguna Demo">
+            <span class="preset-label">Preset:</span>
+            <button type="button" class="preset-chip is-selected" data-user="u-101">u-101 · Sci-Fi</button>
+            <button type="button" class="preset-chip" data-user="u-204">u-204 · Drama</button>
+            <button type="button" class="preset-chip" data-user="u-318">u-318 · Thriller</button>
+            <button type="button" class="preset-chip" data-user="u-999">u-999 · Cold-Start</button>
+          </div>
+
+          <button type="submit" class="btn btn--primary" id="btn-fetch-rec">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+            <span>Ambil Rekomendasi</span>
+          </button>
+        </form>
+
+        <!-- Strip Telemetri Lapisan Cache & Latensi -->
+        <section class="trace-strip" aria-label="Telemetri Cache dan Latensi">
+          <div class="trace-stat">
+            <span class="trace-stat__label">Sumber Cache</span>
+            <span class="source-badge source-badge--chord" id="rec-source-badge">CHORD</span>
+          </div>
+          <div class="trace-stat">
+            <span class="trace-stat__label">Latensi Terukur</span>
+            <span class="trace-stat__value mono tabular" id="rec-latency-val">— ms</span>
+          </div>
+          <div class="trace-stat">
+            <span class="trace-stat__label">Versi Model</span>
+            <span class="trace-stat__value mono tabular" id="rec-model-val">—</span>
+          </div>
+          <div class="trace-stat">
+            <span class="trace-stat__label">Mode Pengguna</span>
+            <span class="trace-stat__value" id="rec-profile-mode">—</span>
+          </div>
+          <div class="trace-hops" aria-label="Alur Lapisan Cache">
+            <span class="hop-pill" id="hop-l1">L1 Edge</span>
+            <span class="hop-arrow" aria-hidden="true">→</span>
+            <span class="hop-pill" id="hop-l2">L2 Lease</span>
+            <span class="hop-arrow" aria-hidden="true">→</span>
+            <span class="hop-pill" id="hop-dht">Chord DHT</span>
+          </div>
+        </section>
+
+        <!-- Strip Bukti FR-06 (Item Sudah Dinilai Dikeluarkan) & Riwayat Perbandingan Latensi Demo #3 -->
+        <div class="rec-insights-grid">
+          <div class="insight-box" id="rec-rated-box">
+            <span class="insight-box__label">Riwayat Rating (Dikecualikan FR-06)</span>
+            <div class="insight-box__items" id="rec-rated-list">
+              <span class="muted">Memuat profil pengguna...</span>
+            </div>
+          </div>
+          <div class="insight-box">
+            <span class="insight-box__label">Jejak Latensi Permintaan Terakhir</span>
+            <div class="insight-box__items" id="rec-latency-log">
+              <span class="muted">Belum ada permintaan.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tampilan Beranda Streaming (Pengayaan Fase 3 PRD, kartu judul tanpa video) -->
+        <div id="rec-stream-view" class="stream-container">
+          <div class="stream-section">
+            <div class="stream-section__head">
+              <h2 id="stream-primary-title">Rekomendasi untuk kamu</h2>
+              <span class="stream-section__meta mono tabular" id="stream-primary-count">0 item</span>
+            </div>
+            <div class="card-shelf" id="shelf-primary"></div>
+          </div>
+
+          <div class="stream-section" id="section-because">
+            <div class="stream-section__head">
+              <h2 id="stream-because-title">Karena kamu menyukai ...</h2>
+              <span class="stream-section__meta">Item-Based CF Top-K Tetangga</span>
+            </div>
+            <div class="card-shelf" id="shelf-because"></div>
+          </div>
+
+          <div class="stream-section">
+            <div class="stream-section__head">
+              <h2>Sedang populer</h2>
+              <span class="stream-section__meta">Fallback Cold-Start &amp; Global Ranking</span>
+            </div>
+            <div class="card-shelf" id="shelf-popular"></div>
+          </div>
+        </div>
+
+        <!-- Tampilan Tabel Detail Rekomendasi (Fase 1 PRD) -->
+        <div id="rec-table-view" class="surface-card" hidden>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Item ID</th>
+                  <th>Judul</th>
+                  <th>Kategori</th>
+                  <th class="num">Skor</th>
+                  <th>Alasan</th>
+                  <th>Kunci Chord</th>
+                </tr>
+              </thead>
+              <tbody id="rec-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PANEL 2: TRAIN ==================== -->
+      <section id="panel-train" class="panel" role="tabpanel" aria-labelledby="tab-train" hidden>
+        <div class="panel-header">
+          <div>
+            <h1>Pelatihan Model Paralel</h1>
+            <p class="panel-subtitle">Jalur tulis offline: MapReduce (tahap A), Ring All-Pairs Isend/Irecv (tahap B), dan publikasi dua fase ke Chord.</p>
+          </div>
+        </div>
+
+        <div class="split-grid">
+          <!-- Kolom Kiri: Form Pengiriman Job Training -->
+          <form class="surface-card form-stack" id="form-train">
+            <div class="card-head">
+              <h2>Submit Job Train</h2>
+              <span class="tag mono">POST /api/v1/jobs</span>
+            </div>
+
+            <div class="field-row">
+              <label class="field">
+                <span class="field__label">Sumber Data</span>
+                <select id="train-source" class="input">
+                  <option value="synthetic" selected>Generator Sintetis (Berkelompok)</option>
+                  <option value="json">JSON Inline (Custom Ratings)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field__label">Seed Deterministik</span>
+                <input type="number" id="train-seed" class="input mono tabular" value="42" min="1" required />
+              </label>
+            </div>
+
+            <div class="field-row" id="synthetic-params">
+              <label class="field">
+                <span class="field__label">Jumlah User</span>
+                <input type="number" id="train-users" class="input mono tabular" value="2000" min="10" max="50000" />
+              </label>
+              <label class="field">
+                <span class="field__label">Jumlah Item</span>
+                <input type="number" id="train-items" class="input mono tabular" value="500" min="5" max="10000" />
+              </label>
+            </div>
+
+            <div class="field" id="inline-json-wrap" hidden>
+              <div class="field-inline-head">
+                <label class="field__label" for="train-ratings-json">Ratings JSON Inline (array of {user_id, item_id, rating})</label>
+                <button type="button" class="btn btn--secondary btn--sm" id="btn-fill-json-sample">Isi Contoh JSON</button>
+              </div>
+              <textarea id="train-ratings-json" class="input mono textarea" rows="4" placeholder='[{"user_id":"u-101","item_id":"i-014","rating":5}]'></textarea>
+            </div>
+
+            <div class="field-row">
+              <label class="field">
+                <span class="field__label">Top-K Tetangga</span>
+                <input type="number" id="train-k" class="input mono tabular" value="20" min="1" max="100" required />
+              </label>
+              <label class="field">
+                <span class="field__label">Max Worker (P)</span>
+                <input type="number" id="train-max-workers" class="input mono tabular" value="4" min="1" max="8" required />
+              </label>
+            </div>
+
+            <div class="field-row">
+              <label class="field">
+                <span class="field__label">Requirements Atribut</span>
+                <input type="text" id="train-requirements" class="input mono" placeholder="memory_gb>=8, os=linux" />
+              </label>
+              <label class="field">
+                <span class="field__label">Throttle Demo (ms/step)</span>
+                <input type="number" id="train-throttle" class="input mono tabular" value="450" min="0" max="3000" step="50" />
+              </label>
+            </div>
+
+            <!-- Kontrol Injeksi Kegagalan (Khusus Mode Simulator) -->
+            <fieldset class="sim-box" id="train-sim-faults">
+              <legend>Injeksi Kegagalan (Simulator Demo)</legend>
+              <label class="check-row">
+                <input type="checkbox" id="sim-fault-worker-crash" />
+                <span>Crash 1 worker di tengah job (uji retry attempt &amp; rescheduling)</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="sim-fault-2pc-abort" />
+                <span>Gagal suara di fase 2PC Prepare (uji abort &amp; model lama tetap utuh)</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="sim-fault-dup-submit" />
+                <span>Simulasi balasan RPC SubmitJob hilang (uji at-most-once)</span>
+              </label>
+            </fieldset>
+
+            <button type="submit" class="btn btn--primary btn--block" id="btn-submit-train">
+              Jalankan Training Job
+            </button>
+          </form>
+
+          <!-- Kolom Kanan: Monitor Progres Job Aktif, Log Lamport, & Riwayat -->
+          <div class="stack-col">
+            <div class="surface-card" id="active-job-card">
+              <div class="card-head">
+                <div class="job-title-group">
+                  <h2>Monitor Job</h2>
+                  <span class="mono tag" id="job-id-display">Belum ada job aktif</span>
+                </div>
+                <div class="job-head-actions">
+                  <span class="status-pill-sm" id="job-status-badge">—</span>
+                  <button type="button" class="btn btn--danger btn--sm" id="btn-job-action" hidden>Batalkan</button>
+                </div>
+              </div>
+
+              <div class="job-meta-row">
+                <div><span class="muted">Attempt</span> <strong class="mono tabular" id="job-attempt-val">—</strong></div>
+                <div><span class="muted">ETag / Modified</span> <strong class="mono" id="job-etag-val">—</strong></div>
+                <div><span class="muted">304 Hits</span> <strong class="mono tabular" id="job-304-val">0</strong></div>
+                <div><span class="muted">Kemajuan</span> <strong class="mono tabular" id="job-pct-val">0%</strong></div>
+              </div>
+
+              <!-- Stepper 3 Fase Pelatihan Terdistribusi -->
+              <ol class="stepper" id="job-stepper">
+                <li class="stepper__step" data-stage="MAP_REDUCE">
+                  <span class="stepper__num">1</span>
+                  <div>
+                    <strong>Tahap A · MapReduce</strong>
+                    <small>Bcast → Scatter → Alltoall → Reduce</small>
+                  </div>
+                </li>
+                <li class="stepper__step" data-stage="RING_ALL_PAIRS">
+                  <span class="stepper__num">2</span>
+                  <div>
+                    <strong>Tahap B · Ring All-Pairs</strong>
+                    <small>Isend / Irecv non-blocking (P-1 putaran)</small>
+                  </div>
+                </li>
+                <li class="stepper__step" data-stage="TWO_PHASE_COMMIT">
+                  <span class="stepper__num">3</span>
+                  <div>
+                    <strong>Publikasi 2PC</strong>
+                    <small>Prepare → Reduce(Min) → Commit model:current</small>
+                  </div>
+                </li>
+              </ol>
+
+              <!-- Daftar Progres Per Rank MPI -->
+              <div class="ranks-list" id="job-ranks-list">
+                <p class="empty-hint">Submit job training untuk melihat progres paralel per rank worker.</p>
+              </div>
+
+              <!-- Ringkasan Penghitung Reduce(Sum) & Status 2PC -->
+              <div class="metrics-strip" id="job-result-strip" hidden>
+                <div class="metric-cell">
+                  <span class="muted">Model / 2PC</span>
+                  <strong class="mono" id="res-model-ver">—</strong>
+                </div>
+                <div class="metric-cell">
+                  <span class="muted">Durasi</span>
+                  <strong class="mono tabular" id="res-duration">—</strong>
+                </div>
+                <div class="metric-cell">
+                  <span class="muted">Pairs Compared</span>
+                  <strong class="mono tabular" id="res-pairs">—</strong>
+                </div>
+                <div class="metric-cell">
+                  <span class="muted">Total Ratings</span>
+                  <strong class="mono tabular" id="res-ratings">—</strong>
+                </div>
+                <div class="metric-cell">
+                  <span class="muted">Taste Hit Rate</span>
+                  <strong class="mono tabular" id="res-hitrate">—</strong>
+                </div>
+              </div>
+
+              <!-- Log Kejadian Lintas Node dengan Cap Lamport & Vector Clock (FR-11 / Demo #2) -->
+              <div class="event-log-box" id="job-events-box" hidden>
+                <div class="event-log-box__head">
+                  <strong>Log Urutan Kejadian (Lamport &amp; Vector Clock)</strong>
+                  <span class="muted mono" id="job-events-count">0 event</span>
+                </div>
+                <div class="event-log-list mono" id="job-events-list"></div>
+              </div>
+            </div>
+
+            <!-- Riwayat Job + Perbandingan Speedup + Pencarian Job ID Manual -->
+            <div class="surface-card">
+              <div class="card-head">
+                <div class="job-title-group">
+                  <h3>Riwayat Job</h3>
+                  <span class="tag mono tabular" id="job-speedup-badge" hidden>Speedup: —</span>
+                </div>
+                <span class="muted mono tabular" id="job-history-count">0 job</span>
+              </div>
+
+              <form class="lookup-row" id="form-lookup-job">
+                <input type="text" id="input-lookup-job-id" class="input mono" placeholder="Cek Job ID manual (mis. job-0001)" />
+                <button type="submit" class="btn btn--secondary btn--sm">Pantau Job</button>
+              </form>
+
+              <div class="history-list" id="job-history-list">
+                <p class="empty-hint">Belum ada riwayat job.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PANEL 3: CLUSTER ==================== -->
+      <section id="panel-cluster" class="panel" role="tabpanel" aria-labelledby="tab-cluster" hidden>
+        <div class="panel-header">
+          <div>
+            <h1>Topologi Cluster &amp; Chord Ring</h1>
+            <p class="panel-subtitle">Pemantauan node worker, RTT &amp; offset jam Cristian/NTP, replikasi primary-backup R=2, serta Bully election.</p>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn--secondary" id="btn-toggle-cluster-poll" aria-pressed="true">Auto-Refresh: Aktif</button>
+            <button type="button" class="btn btn--secondary" id="btn-refresh-cluster">Muat Ulang Snapshot</button>
+          </div>
+        </div>
+
+        <!-- Ringkasan KPI 4 Kolom -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-card__label">Worker Hidup</span>
+            <strong class="kpi-card__value mono tabular" id="kpi-workers">4 / 4</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Chord Ring</span>
+            <strong class="kpi-card__value mono tabular" id="kpi-ring">32-bit · R=2</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Model Aktif</span>
+            <strong class="kpi-card__value mono tabular" id="kpi-model">v3</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Koordinator Saat Ini</span>
+            <strong class="kpi-card__value mono" id="kpi-master">node-1 (master)</strong>
+          </div>
+        </div>
+
+        <div class="cluster-grid">
+          <!-- Diagram Cincin Chord, Inspektor Replika R=2, & Tombol Simulasi Kegagalan -->
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Cincin Chord DHT</h2>
+              <span class="tag mono">GET /api/v1/cluster</span>
+            </div>
+
+            <div class="ring-stage">
+              <svg id="chord-ring-svg" viewBox="0 0 300 300" class="ring-svg" role="img" aria-label="Visualisasi cincin Chord DHT 32-bit"></svg>
+            </div>
+
+            <div class="ring-inspector" id="ring-node-inspector">
+              Klik salah satu node pada cincin untuk melihat successor backup replika (R=2).
+            </div>
+
+            <div class="sim-controls" id="cluster-sim-controls">
+              <span class="sim-controls__title">Simulasi Toleransi Kegagalan (Mode Simulator)</span>
+              <div class="sim-controls__btns">
+                <button type="button" class="btn btn--secondary btn--sm" id="btn-sim-kill-master">Matikan Master (Bully Election)</button>
+                <button type="button" class="btn btn--secondary btn--sm" id="btn-sim-reset-cluster">Pulihkan Semua Node</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tabel Telemetri Worker & Ringkasan Model Aktif -->
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Daftar Worker &amp; Sinkronisasi Jam</h2>
+              <span class="muted mono tabular" id="cluster-updated-at">Polling setiap 2 dtk</span>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Node ID</th>
+                    <th>Status</th>
+                    <th>Peran</th>
+                    <th>Chord ID</th>
+                    <th>Atribut</th>
+                    <th class="num">RTT</th>
+                    <th class="num">Clock Offset</th>
+                    <th id="th-sim-action">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="cluster-workers-body"></tbody>
+              </table>
+            </div>
+
+            <div class="model-summary-box" id="cluster-model-box"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal Detail Item & Kunci Chord DHT (Aksesibel dengan Focus Trap & tombol Escape) -->
+  <div class="modal-backdrop" id="item-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-item-title">
+      <div class="modal__head">
+        <div>
+          <span class="tag mono" id="modal-item-id">i-000</span>
+          <h2 id="modal-item-title">Detail Item</h2>
+        </div>
+        <button type="button" class="icon-btn" id="btn-close-modal" aria-label="Tutup modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal__body" id="modal-item-body"></div>
+      <div class="modal__foot">
+        <button type="button" class="btn btn--secondary" id="btn-modal-done">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Urutan pemuatan skrip non-module agar berjalan di file:// maupun HTTP go:embed -->
+  <script defer src="mock.js"></script>
+  <script defer src="api.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>
